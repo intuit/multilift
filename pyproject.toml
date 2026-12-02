@@ -1,0 +1,110 @@
+[project]
+name = "multilift"
+version = "0.1.0"
+description = "Multi-treatment uplift modeling with S-Learners, T-Learners, and Qini evaluation"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "Avik Basu" },
+    { name = "Beata Luczywek" },
+]
+maintainers = [
+    { name = "Avik Basu" },
+    { name = "Beata Luczywek" },
+    { name = "Benjamin Stenhaug" },
+]
+keywords = ["uplift-modeling", "causal-inference", "machine-learning", "qini", "meta-learners"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "lightgbm>=4.6.0,<4.7.0",
+    "scikit-learn>=1.4,<2.0",
+    "pandas>=2.2.3,<3.0",
+    "matplotlib>=3.10.0,<4.0",
+    "shap>=0.47.0,<0.48.0",
+    "pyarrow>=17.0",
+    "numpy>=1.26,<3.0",
+    "scipy>=1.11,<2.0",
+    "joblib>=1.3,<2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/intuit/multilift"
+Repository = "https://github.com/intuit/multilift"
+Issues = "https://github.com/intuit/multilift/issues"
+Changelog = "https://github.com/intuit/multilift/blob/main/CHANGELOG.md"
+
+[tool.poetry]
+packages = [{include = "multilift"}]
+
+[tool.poetry.group.dev.dependencies]
+black = ">=23.7.0"
+isort = "^5.10.1"
+mypy = "^1.3.0"
+ruff = "^0.7.4"
+pre-commit = "^4.1.0"
+pytest = "^7.0.0"
+pytest-cov = "^3.0.0"
+pytest-xdist = "^2.5.0"
+tox = "^3.27.1"
+pandas-stubs = "^2.2.3"
+
+[tool.poetry.group.docs.dependencies]
+sphinx = ">=7.0,<8"
+sphinx-rtd-theme = "^3.0.2"
+sphinx-autodoc-typehints = ">=1.25,<2"
+
+
+[tool.black]
+line-length = 100
+target-version = ['py311', 'py312', 'py313', 'py314']
+
+[tool.isort]
+profile = "black"
+
+[tool.ruff]
+line-length = 100
+src = ["multilift", "tests"]
+lint.select = ["E", "F", "W", "C901", "NPY", "RUF", "TRY", "G", "PLE", "PLW", "UP", "ICN", "RET", "Q", "PLR", "D"]
+lint.ignore = ["D104", "D100", "TRY003", "NPY201"]
+target-version = "py311"
+show-fixes = true
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D101", "D103", "F401", "F811", "D102"]
+
+[tool.ruff.lint.pylint]
+max-args = 15
+max-statements = 30
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.mypy]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+strict_equality = true
+extra_checks = true
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+pythonpath = "."
+testpaths = [
+    "tests",
+]
+looponfailroots = ["multilift", "tests"]
+addopts = "-p no:warnings -o log_cli=true --log-cli-level=INFO"
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"
