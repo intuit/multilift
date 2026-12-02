@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `SLearnerTuner` is now importable from `multilift.uplift`, matching `TLearnerTuner`.
+
 ## [0.1.0] - Unreleased
 
 Initial open-source release.
