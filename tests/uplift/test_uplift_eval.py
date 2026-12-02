@@ -1,0 +1,569 @@
+import numpy as np
+import pandas as pd
+import pytest
+from matplotlib import pyplot as plt
+
+from multilift.uplift.eval import (
+    UpliftExploreEvaluator,
+    compute_best_uplift,
+    compute_binned_uplift,
+    compute_qini,
+    plot_qini_curve,
+    plot_uplift_bins,
+)
+
+# Test constants
+DEFAULT_N_BINS = 10
+CUSTOM_N_BINS = 5
+EXPECTED_SUBPLOTS = 2
+N_FEATURES = 5
+DEFAULT_RANDOM_SEED = 42
+EXPECTED_ROWS_AFTER_DROP = 3
+EXPECTED_ROWS_NO_DROP = 2
+HIGH_CORR_THRESHOLD = 0.99
+
+
+@pytest.fixture(scope="module")
+def sample_data():
+    """Create sample data for testing."""
+    rng = np.random.default_rng(42)
+    n_samples = 50
+
+    t = pd.Series(rng.choice(["control", "treatment_A", "treatment_B"], n_samples))
+    y = pd.Series(rng.normal(10, 2, n_samples))
+    tau = pd.Series(rng.uniform(0, 5, n_samples))
+    tau_2d = rng.random((n_samples, 2))
+
+    return t, y, tau, tau_2d
+
+
+@pytest.fixture(scope="module")
+def sample_multi_arm_data():
+    """Create sample multi-arm data for UpliftExploreEvaluator testing."""
+    rng = np.random.default_rng(42)
+    n_samples = 100
+
+    # Treatment assignments: control, treatment_A, treatment_B
+    t = pd.Series(rng.choice(["control", "treatment_A", "treatment_B"], n_samples))
+
+    # Outcomes with some treatment effects
+    base_outcome = rng.normal(10, 2, n_samples)
+    treatment_effect_a = np.where(t == "treatment_A", rng.normal(2, 0.5, n_samples), 0)
+    treatment_effect_b = np.where(t == "treatment_B", rng.normal(3, 0.5, n_samples), 0)
+    y = pd.Series(base_outcome + treatment_effect_a + treatment_effect_b)
+
+    # Predicted uplift for each treatment vs control
+    tau = rng.uniform(-1, 5, (n_samples, 2))
+
+    return t, y, tau
+
+
+class TestComputeBestUplift:
+    """Test compute_best_uplift function."""
+
+    def test_compute_best_uplift(self, sample_data):
+        """Test basic functionality."""
+        _, _, _, tau_2d = sample_data
+        result = compute_best_uplift(tau_2d)
+
+        assert len(result) == len(tau_2d)
+        assert all(result >= 0)  # Should be non-negative
+        assert all(result <= tau_2d.max(axis=1))  # Should not exceed max
+
+
+class TestComputeQini:
+    """Test compute_qini function."""
+
+    def test_compute_qini(self, sample_data):
+        """Test basic functionality."""
+        t, y, _, tau_2d = sample_data
+
+        qini_auc, qini_df = compute_qini(tau_2d, t, y, "control", "treatment_A", "treatment_B")
+
+        assert isinstance(qini_auc, float)
+        assert isinstance(qini_df, pd.DataFrame)
+        assert len(qini_df) == len(t)
+        assert all(col in qini_df.columns for col in ["pop_frac", "uplift", "qini"])
+
+
+class TestPlotUpliftBins:
+    """Test plot_uplift_bins function."""
+
+    def test_plot_uplift_bins_basic(self, sample_data):
+        """Test basic functionality."""
+        t, y, tau, _ = sample_data
+
+        ax = plot_uplift_bins(t, y, tau, "control", "treatment_A", "treatment_B")
+
+        assert isinstance(ax, plt.Axes)
+        assert len(ax.patches) == DEFAULT_N_BINS
+        plt.close()
+
+    def test_plot_uplift_bins_custom_bins(self, sample_data):
+        """Test with custom number of bins."""
+        t, y, tau, _ = sample_data
+
+        ax = plot_uplift_bins(t, y, tau, "control", "treatment_A", n_bins=CUSTOM_N_BINS)
+
+        assert len(ax.patches) == CUSTOM_N_BINS
+        plt.close()
+
+
+class TestPlotQiniCurve:
+    """Test plot_qini_curve function."""
+
+    def test_plot_qini_curve(self, sample_data):
+        """Test basic functionality."""
+        t, y, _, tau_2d = sample_data
+
+        _, qini_df = compute_qini(tau_2d, t, y, "control", "treatment_A", "treatment_B")
+        axs = plot_qini_curve(qini_df, show=False)
+
+        assert len(axs) == EXPECTED_SUBPLOTS
+        plt.close()
+
+
+class TestUpliftExploreEvaluator:
+    """Test UpliftExploreEvaluator class."""
+
+    def test_init_basic(self):
+        """Test basic initialization."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        assert evaluator.control_name == "control"
+        assert evaluator.treatment_names == ("treatment_A", "treatment_B")
+        assert evaluator.n_bins == DEFAULT_N_BINS
+
+    def test_init_custom_bins(self):
+        """Test initialization with custom number of bins."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", n_bins=CUSTOM_N_BINS)
+
+        assert evaluator.control_name == "control"
+        assert evaluator.treatment_names == ("treatment_A",)
+        assert evaluator.n_bins == CUSTOM_N_BINS
+
+    def test_get_recommended_treatment(self, sample_multi_arm_data):
+        """Test get_recommended_treatment method."""
+        _, _, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        recommendations = evaluator.get_recommended_treatment(tau)
+
+        assert isinstance(recommendations, pd.Series)
+        assert len(recommendations) == len(tau)
+        assert all(rec in ["treatment_A", "treatment_B"] for rec in recommendations)
+
+    def test_compute_uplift(self, sample_multi_arm_data):
+        """Test compute_uplift method."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        result_df = evaluator.compute_uplift(t, y, tau)
+
+        assert isinstance(result_df, pd.DataFrame)
+        assert len(result_df) == len(t)
+
+        # Check expected columns exist
+        expected_cols = [
+            "t",
+            "y",
+            "tau_0",
+            "tau_1",
+            "tau_best",
+            "bin",
+            "recommended_treatment",
+            "tau_actual",
+        ]
+        assert all(col in result_df.columns for col in expected_cols)
+
+        # Check data types and ranges
+        assert result_df["bin"].min() >= 1
+        assert result_df["bin"].max() <= DEFAULT_N_BINS
+        assert all(result_df["tau_best"] >= 0)  # Should be non-negative
+
+    def test_compute_uplift_with_dataframe_tau(self, sample_multi_arm_data):
+        """Test compute_uplift method with DataFrame tau input."""
+        t, y, tau = sample_multi_arm_data
+        tau_df = pd.DataFrame(tau, columns=["tau_A", "tau_B"])
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        result_df = evaluator.compute_uplift(t, y, tau_df)
+
+        assert isinstance(result_df, pd.DataFrame)
+        assert len(result_df) == len(t)
+
+    def test_compute_binned_uplift(self, sample_data):
+        """Test compute_binned_uplift method."""
+        t, y, tau, _ = sample_data
+
+        result_df, bins = compute_binned_uplift(t, y, tau)
+
+        assert isinstance(result_df, pd.DataFrame)
+        assert len(result_df) <= DEFAULT_N_BINS  # May be fewer if some bins are empty
+        assert result_df.index.name == "bin"
+        assert isinstance(bins, pd.Series)
+
+    def test_plot(self, sample_multi_arm_data):
+        """Test plot method."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        ax = evaluator.plot_binned_uplift(t, y, tau, show=False, save=False)
+
+        assert isinstance(ax, plt.Axes)
+        assert ax.get_title() == "Actual Uplift by Bins"
+        assert "Binned Score (model's uplift predictions ranked high → low)" in ax.get_xlabel()
+        assert "Actual Uplift Per User" in ax.get_ylabel()
+
+        plt.close()
+
+    def test_plot_custom_title(self, sample_multi_arm_data):
+        """Test plot method with custom title."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+        custom_title = "Custom Test Title"
+
+        ax = evaluator.plot_binned_uplift(t, y, tau, title=custom_title, show=False, save=False)
+
+        assert ax.get_title() == custom_title
+        plt.close()
+
+    def test_plot_treatment_by_name(self, sample_multi_arm_data):
+        """Test plot_treatment method using treatment name."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        ax = evaluator.plot_treatment(
+            t, y, tau, treatment_name="treatment_A", show=False, save=False
+        )
+
+        assert isinstance(ax, plt.Axes)
+        assert "treatment_A" in ax.get_title()
+        assert "Binned Score (model's uplift predictions ranked high → low)" in ax.get_xlabel()
+        assert "Actual Uplift Per User" in ax.get_ylabel()
+        plt.close()
+
+    def test_plot_treatment_by_index(self, sample_multi_arm_data):
+        """Test plot_treatment method using treatment index."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        ax = evaluator.plot_treatment(t, y, tau, treatment_idx=1, show=False, save=False)
+
+        assert isinstance(ax, plt.Axes)
+        assert "treatment_B" in ax.get_title()
+        plt.close()
+
+    def test_plot_treatment_no_parameters_raises_error(self, sample_multi_arm_data):
+        """Test plot_treatment method raises error when neither name nor index provided."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        with pytest.raises(
+            ValueError, match="Either treatment_name or treatment_idx must be provided"
+        ):
+            evaluator.plot_treatment(t, y, tau, show=False, save=False)
+
+    def test_plot_treatment_invalid_name_raises_error(self, sample_multi_arm_data):
+        """Test plot_treatment method raises error with invalid treatment name."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        with pytest.raises(ValueError, match="not in tuple"):
+            evaluator.plot_treatment(
+                t, y, tau, treatment_name="invalid_treatment", show=False, save=False
+            )
+
+    def test_plot_treatment_invalid_index_raises_error(self, sample_multi_arm_data):
+        """Test plot_treatment method raises error with invalid treatment index."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        with pytest.raises(IndexError):
+            evaluator.plot_treatment(t, y, tau, treatment_idx=5, show=False, save=False)
+
+    def test_plot_treatment_with_both_name_and_index(self, sample_multi_arm_data):
+        """Test plot_treatment method when both name and index are provided."""
+        t, y, tau = sample_multi_arm_data
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+        # Should use the provided treatment_name and ignore treatment_idx
+        ax = evaluator.plot_treatment(
+            t, y, tau, treatment_name="treatment_A", treatment_idx=1, show=False, save=False
+        )
+
+        assert isinstance(ax, plt.Axes)
+        assert "treatment_A" in ax.get_title()
+        plt.close()
+
+
+# ---------------------------------------------------------------------------
+# New plotting / comparison / diagnostic methods
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def evaluator():
+    """Shared evaluator with 2 treatments."""
+    return UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+
+
+@pytest.fixture
+def multi_arm(evaluator):
+    """Larger dataset used by comparison / diagnostic tests."""
+    rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+    n = 200
+
+    t = pd.Series(rng.choice(["control", "treatment_A", "treatment_B"], n))
+    base = rng.normal(10, 2, n)
+    effect_a = np.where(t == "treatment_A", rng.normal(2, 0.5, n), 0)
+    effect_b = np.where(t == "treatment_B", rng.normal(3, 0.5, n), 0)
+    y = pd.Series(base + effect_a + effect_b)
+
+    tau = rng.uniform(-1, 5, (n, 2)).astype(np.float32)
+    tau2 = rng.uniform(-1, 5, (n, 2)).astype(np.float32)
+
+    X = pd.DataFrame(
+        {
+            "age": rng.normal(40, 10, n),
+            "revenue": rng.normal(100, 30, n),
+            "segment": rng.choice(["A", "B", "C"], n),
+        }
+    )
+
+    return t, y, tau, tau2, X
+
+
+class TestPlotShowSave:
+    """Tests for show/save/path parameters on plot methods."""
+
+    def test_plot_predicted_uplift_save(self, multi_arm, evaluator, tmp_path):
+        """plot_predicted_uplift respects save/path parameters."""
+        _, _, tau, _, _ = multi_arm
+        out = tmp_path / "pred.png"
+        evaluator.plot_predicted_uplift(tau, show=False, save=True, path=str(out))
+        plt.close("all")
+        assert out.exists()
+
+    def test_plot_binned_treatment_mix_save(self, multi_arm, evaluator, tmp_path):
+        """plot_binned_treatment_mix respects save/path parameters."""
+        _, _, tau, _, _ = multi_arm
+        out = tmp_path / "mix.png"
+        evaluator.plot_binned_treatment_mix(tau, show=False, save=True, path=str(out))
+        plt.close("all")
+        assert out.exists()
+
+    def test_plot_uplift_distribution_save(self, multi_arm, evaluator, tmp_path):
+        """plot_uplift_distribution respects save/path parameters."""
+        _, _, tau, _, _ = multi_arm
+        out = tmp_path / "dist.png"
+        evaluator.plot_uplift_distribution(tau, show=False, save=True, path=str(out))
+        plt.close("all")
+        assert out.exists()
+
+
+class TestTauValidation:
+    """Tests for the tau shape validation guard."""
+
+    def test_wrong_tau_columns_raises(self, evaluator):
+        """Methods raise ValueError when tau columns != n_treatments."""
+        rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+        tau_bad = rng.uniform(0, 1, (50, 3))  # 3 columns, evaluator expects 2
+        t = pd.Series(rng.choice(["control", "treatment_A", "treatment_B"], 50))
+        y = pd.Series(rng.normal(0, 1, 50))
+
+        with pytest.raises(ValueError, match="same number of columns"):
+            evaluator.compute_uplift(t, y, tau_bad)
+
+        with pytest.raises(ValueError, match="same number of columns"):
+            evaluator.plot_predicted_uplift(tau_bad, show=False)
+
+
+class TestDropMissingTau:
+    """Tests for _drop_missing_tau helper."""
+
+    def test_drops_nan_rows(self, evaluator):
+        """Rows with NaN tau are dropped from t, y, tau."""
+        t = pd.Series(["control", "treatment_A", "treatment_B", "control"])
+        y = pd.Series([1.0, 2.0, 3.0, 4.0])
+        tau = np.array([[0.1, 0.2], [np.nan, 0.3], [0.4, 0.5], [0.6, 0.7]])
+
+        t_out, y_out, tau_out = evaluator._drop_missing_tau(t, y, tau)
+
+        assert len(t_out) == EXPECTED_ROWS_AFTER_DROP
+        assert len(y_out) == EXPECTED_ROWS_AFTER_DROP
+        assert tau_out.shape[0] == EXPECTED_ROWS_AFTER_DROP
+        assert np.isfinite(tau_out).all()
+
+    def test_no_nans_unchanged(self, evaluator):
+        """No-op when no NaN values present."""
+        t = pd.Series(["control", "treatment_A"])
+        y = pd.Series([1.0, 2.0])
+        tau = np.array([[0.1, 0.2], [0.3, 0.4]])
+
+        t_out, _y_out, tau_out = evaluator._drop_missing_tau(t, y, tau)
+
+        assert len(t_out) == EXPECTED_ROWS_NO_DROP
+        np.testing.assert_array_equal(tau_out, tau)
+
+
+class TestCompareModelOverlap:
+    """Tests for compare_model_overlap."""
+
+    def test_overlap_returns_float(self, multi_arm, evaluator):
+        """Default call returns a float in [0, 1]."""
+        _, _, tau, tau2, _ = multi_arm
+        overlap = evaluator.compare_model_overlap(tau, tau2, top_fraction=0.2)
+        assert isinstance(overlap, float)
+        assert 0.0 <= overlap <= 1.0
+
+    def test_overlap_identical_models(self, multi_arm, evaluator):
+        """Overlap of a model with itself should be 1.0."""
+        _, _, tau, _, _ = multi_arm
+        overlap = evaluator.compare_model_overlap(tau, tau, top_fraction=0.2)
+        assert overlap == 1.0
+
+    def test_overlap_detailed(self, multi_arm, evaluator):
+        """detailed=True returns a DataFrame."""
+        _, _, tau, tau2, _ = multi_arm
+        result = evaluator.compare_model_overlap(tau, tau2, detailed=True)
+        assert isinstance(result, pd.DataFrame)
+
+    def test_overlap_mismatched_length_raises(self, evaluator):
+        """Mismatched sample sizes raise ValueError."""
+        tau1 = np.random.default_rng(0).uniform(0, 1, (50, 2))
+        tau2 = np.random.default_rng(0).uniform(0, 1, (40, 2))
+        with pytest.raises(ValueError, match="same number of observations"):
+            evaluator.compare_model_overlap(tau1, tau2)
+
+
+class TestCompareTreatmentRecommendations:
+    """Tests for compare_treatment_recommendations."""
+
+    def test_returns_dict(self, multi_arm, evaluator):
+        """Default call returns a summary dict."""
+        _, _, tau, tau2, _ = multi_arm
+        result = evaluator.compare_treatment_recommendations(tau, tau2)
+        assert isinstance(result, dict)
+        assert "overall_agreement" in result
+
+    def test_detailed_returns_dict(self, multi_arm, evaluator):
+        """detailed=True returns dict with overall key."""
+        _, _, tau, tau2, _ = multi_arm
+        result = evaluator.compare_treatment_recommendations(tau, tau2, detailed=True)
+        assert isinstance(result, dict)
+        assert "overall" in result
+
+
+class TestCompareRankCorrelation:
+    """Tests for compare_rank_correlation."""
+
+    def test_returns_float(self, multi_arm, evaluator):
+        """Returns a correlation coefficient in [-1, 1]."""
+        _, _, tau, tau2, _ = multi_arm
+        corr = evaluator.compare_rank_correlation(tau, tau2)
+        assert isinstance(corr, float)
+        assert -1.0 <= corr <= 1.0
+
+    def test_spearman_method(self, multi_arm, evaluator):
+        """Spearman method also returns a float."""
+        _, _, tau, tau2, _ = multi_arm
+        corr = evaluator.compare_rank_correlation(tau, tau2, method="spearman")
+        assert isinstance(corr, float)
+
+    def test_identical_models_high_correlation(self, multi_arm, evaluator):
+        """Self-correlation should be very high."""
+        _, _, tau, _, _ = multi_arm
+        corr = evaluator.compare_rank_correlation(tau, tau)
+        assert corr > HIGH_CORR_THRESHOLD
+
+
+class TestSummarizeTreatmentMargins:
+    """Tests for summarize_treatment_margins."""
+
+    def test_returns_dict(self, multi_arm, evaluator):
+        """Returns a dict with expected summary keys."""
+        _, _, tau, _, _ = multi_arm
+        result = evaluator.summarize_treatment_margins(tau)
+        assert isinstance(result, dict)
+        assert "threshold" in result
+        assert "summary" in result
+
+    def test_with_top_fraction(self, multi_arm, evaluator):
+        """Works with top_fraction filter."""
+        _, _, tau, _, _ = multi_arm
+        result = evaluator.summarize_treatment_margins(tau, top_fraction=0.2)
+        assert isinstance(result, dict)
+        assert "summary" in result
+
+
+class TestCompareFeatureImportance:
+    """Tests for compare_feature_importance."""
+
+    def test_returns_dict(self, evaluator):
+        """Default call returns summary dict."""
+        rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+        imp1 = rng.uniform(0, 1, N_FEATURES)
+        imp2 = rng.uniform(0, 1, N_FEATURES)
+        names = [f"f{i}" for i in range(N_FEATURES)]
+
+        result = evaluator.compare_feature_importance(imp1, imp2, names, top_n=3)
+        assert isinstance(result, dict)
+        assert "mean_rank_diff" in result
+
+    def test_detailed_returns_dict_with_comparison(self, evaluator):
+        """detailed=True returns a dict containing a comparison DataFrame."""
+        rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+        imp1 = rng.uniform(0, 1, N_FEATURES)
+        imp2 = rng.uniform(0, 1, N_FEATURES)
+        names = [f"f{i}" for i in range(N_FEATURES)]
+
+        result = evaluator.compare_feature_importance(imp1, imp2, names, top_n=3, detailed=True)
+        assert isinstance(result, dict)
+        assert "comparison" in result
+        assert isinstance(result["comparison"], pd.DataFrame)
+        assert len(result["comparison"]) == N_FEATURES
+
+
+class TestAnalyzeSubgroupPerformance:
+    """Tests for analyze_subgroup_performance."""
+
+    def test_returns_dataframe(self, multi_arm, evaluator):
+        """Returns a DataFrame with subgroup performance stats."""
+        t, y, tau, _, X = multi_arm
+        result = evaluator.analyze_subgroup_performance(tau, y, t, subgroups=X["segment"])
+        assert isinstance(result, pd.DataFrame)
+        assert len(result) > 0
+
+
+class TestAnalyzeDisagreements:
+    """Tests for analyze_disagreements."""
+
+    def test_returns_dict(self, multi_arm, evaluator):
+        """Returns a dict with disagreement summary."""
+        _t, _y, tau, tau2, X = multi_arm
+        result = evaluator.analyze_disagreements(tau, tau2, X, covariates=["age", "revenue"])
+        assert isinstance(result, dict)
+        assert "agreement_rate" in result
+
+
+class TestValidateUpliftPredictions:
+    """Tests for validate_uplift_predictions."""
+
+    def test_returns_dataframe(self, multi_arm, evaluator):
+        """Returns a calibration DataFrame."""
+        t, y, tau, _, _ = multi_arm
+        result = evaluator.validate_uplift_predictions(tau, y, t, treatment_idx=0)
+        assert isinstance(result, pd.DataFrame)
+        assert "mean_pred_uplift" in result.columns
+        assert "mean_actual_uplift" in result.columns
+
+    def test_invalid_treatment_idx_1d_raises(self, evaluator):
+        """Raises ValueError for 1D tau with treatment_idx != 0."""
+        tau = np.random.default_rng(0).uniform(0, 1, 50)
+        t = pd.Series(np.random.default_rng(0).choice(["control", "treatment_A"], 50))
+        y = pd.Series(np.random.default_rng(0).normal(0, 1, 50))
+
+        eval_1 = UpliftExploreEvaluator("control", "treatment_A")
+        with pytest.raises(ValueError, match="treatment_idx=1"):
+            eval_1.validate_uplift_predictions(tau, y, t, treatment_idx=1)
