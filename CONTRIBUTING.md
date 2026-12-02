@@ -20,7 +20,7 @@ Open a GitHub issue with:
 This project uses [Poetry](https://python-poetry.org/).
 
 ```shell
-git clone https://github.com/<org>/multilift.git
+git clone https://github.com/intuit/multilift.git
 cd multilift
 make setup                      # poetry lock && poetry install --all-groups
 poetry run pre-commit install   # optional, runs the linters on commit

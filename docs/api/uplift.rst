@@ -50,7 +50,7 @@ TLearnerTuner
 SLearnerTuner
 -------------
 
-.. autoclass:: multilift.uplift.tuner.SLearnerTuner
+.. autoclass:: multilift.uplift.SLearnerTuner
    :members:
    :show-inheritance:
 

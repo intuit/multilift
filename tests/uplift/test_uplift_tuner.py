@@ -1060,3 +1060,12 @@ class TestTopDecileScorer:
         )
 
         assert isinstance(score, float)
+
+
+class TestPublicExports:
+    @pytest.mark.parametrize("tuner_cls", [SLearnerTuner, TLearnerTuner, TunerResult])
+    def test_tuner_classes_exported_from_uplift(self, tuner_cls):
+        import multilift.uplift
+
+        assert getattr(multilift.uplift, tuner_cls.__name__) is tuner_cls
+        assert tuner_cls.__name__ in multilift.uplift.__all__
