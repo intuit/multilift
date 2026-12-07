@@ -17,8 +17,11 @@ TREATMENTS = ("discount", "free_shipping", "loyalty_points")
 _OUTCOMES = ("binary", "continuous")
 _PROB_FLOOR = 1e-3
 _ORDER_VALUE_SIGMA = 0.3
-# Share of the order value kept by the seller under each arm; the discount gives 20% away.
-_MARGIN = {"discount": 0.8, "free_shipping": 1.0, "loyalty_points": 1.0}
+# What each offer costs the seller on every order it applies to: the share of the order value
+# kept, and a fixed amount per order.
+_KEEP_SHARE = {"discount": 0.8, "free_shipping": 1.0, "loyalty_points": 0.95}
+_COST_PER_ORDER = {"discount": 0.0, "free_shipping": 5.0, "loyalty_points": 0.0}
+DEFAULT_CONTACT_COST = 1.5
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -227,12 +230,11 @@ def _raw_effects(X: PandasDF) -> dict[str, NDArray]:
     small_basket = expit((50 - order_value) / 8)
     effects = {
         # Price-sensitive customers who have lapsed.
-        "discount": 0.02 + 0.28 * expit((affinity - 0.35) / 0.07) * expit((recency - 45) / 15),
+        "discount": 0.28 * expit((affinity - 0.35) / 0.07) * expit((recency - 45) / 15),
         # Frequent shoppers with small baskets, more so where shipping costs more.
-        "free_shipping": 0.02
-        + 0.24 * (1 + 0.4 * rural) * expit((frequency - 4) / 1.2) * small_basket,
+        "free_shipping": 0.24 * (1 + 0.4 * rural) * expit((frequency - 4) / 1.2) * small_basket,
         # Long-tenure loyalty members.
-        "loyalty_points": 0.01 + 0.22 * member * expit((tenure - 36) / 8),
+        "loyalty_points": 0.22 * member * expit((tenure - 36) / 8),
     }
     return {name: effect + annoyance for name, effect in effects.items()}
 
@@ -252,6 +254,25 @@ def _conversion_probabilities(
         effect = effect_scale * (average + heterogeneity * (raw[name] - average))
         prob.append(np.clip(prob[0] + effect, _PROB_FLOOR, 1 - _PROB_FLOOR))
     return np.column_stack(prob)
+
+
+def _net_revenue(
+    rng: np.random.Generator,
+    order_value: NDArray,
+    prob_matrix: NDArray,
+    converted: NDArray,
+    arm_index: NDArray,
+    treatments: tuple[str, ...],
+    contact_cost: float,
+) -> tuple[NDArray, NDArray]:
+    """Return the expected net revenue under every arm and the observed net revenue."""
+    keep = np.array([1.0, *(_KEEP_SHARE[name] for name in treatments)])
+    per_order = np.array([0.0, *(_COST_PER_ORDER[name] for name in treatments)])
+    contact = np.array([0.0, *([contact_cost] * len(treatments))])
+    expected = prob_matrix * (order_value[:, None] * keep - per_order) - contact
+    noise = rng.lognormal(-(_ORDER_VALUE_SIGMA**2) / 2, _ORDER_VALUE_SIGMA, len(order_value))
+    order = order_value * noise * keep[arm_index] - per_order[arm_index]
+    return expected, converted * order - contact[arm_index]
 
 
 def _sample_arms(rng: np.random.Generator, propensity: NDArray) -> NDArray:
@@ -316,6 +337,7 @@ def make_uplift_data(
     heterogeneity: float = 1.0,
     effect_scale: float = 1.0,
     confounding: float = 0.0,
+    contact_cost: float | None = None,
     n_noise_features: int = 2,
     random_state: int | np.random.Generator | None = None,
 ) -> UpliftDataset:
@@ -323,10 +345,11 @@ def make_uplift_data(
     Simulate a marketing experiment with several offers and known treatment effects.
 
     Each customer gets no offer (control) or one of up to three offers: ``"discount"``,
-    ``"free_shipping"`` or ``"loyalty_points"``. Each offer works for a different kind of
-    customer, so sending everyone the single best offer is beaten by targeting the right
-    offer to each customer. The true expected outcome under every arm is returned alongside
-    the observed data, so models and evaluation metrics can be checked against the truth.
+    ``"free_shipping"`` or ``"loyalty_points"``. Each offer works only for its own kind of
+    customer and, on revenue, costs money everywhere else. So the best policy sends each
+    customer the right offer, or none, and beats both sending everyone one offer and sending
+    an offer to everyone. The true expected outcome under every arm is returned alongside the
+    observed data, so models and evaluation metrics can be checked against the truth.
 
     Parameters
     ----------
@@ -334,8 +357,9 @@ def make_uplift_data(
         Number of customers.
     outcome : {"binary", "continuous"}, default="binary"
         ``"binary"`` simulates conversion within 30 days (0 or 1). ``"continuous"``
-        simulates net revenue within 30 days: zero for non-buyers, the order value net of
-        any discount for buyers.
+        simulates the seller's net revenue within 30 days: for buyers, the order value net
+        of what the offer costs on that order; for every contacted customer, minus
+        ``contact_cost``.
     treatments : sequence of str, default=("discount", "free_shipping", "loyalty_points")
         Offers to include, in column order. Any non-empty subset of the three.
     control_name : str, default="control"
@@ -355,6 +379,10 @@ def make_uplift_data(
         customers who are likely to buy anyway more likely to be treated, as in a past
         campaign targeted with a response model. ``propensity`` records the probabilities
         used.
+    contact_cost : float, optional
+        Cost of sending a customer any offer, whether or not they buy. Defaults to
+        ``DEFAULT_CONTACT_COST`` ($1.50) for ``outcome="continuous"`` and to ``0`` for
+        ``"binary"``, which has no costs. Set ``0`` for free offers.
     n_noise_features : int, default=2
         Number of standard normal features unrelated to the outcome.
     random_state : int, numpy Generator or None, default=None
@@ -370,7 +398,8 @@ def make_uplift_data(
     ------
     ValueError
         If any argument is out of range, a treatment is unknown or repeated, the control
-        name clashes with a treatment, or ``treatment_shares`` has the wrong length.
+        name clashes with a treatment, ``treatment_shares`` has the wrong length, or a
+        positive ``contact_cost`` is given with ``outcome="binary"``.
 
     Notes
     -----
@@ -379,18 +408,22 @@ def make_uplift_data(
     used a discount), ``channel``, ``region`` and ``noise_*``.
 
     Baseline conversion is about 13% and rises with frequency and recent activity. Each
-    offer lifts average conversion by about 5 percentage points, but for different
-    customers:
+    offer lifts conversion only for its own segment, and does nothing for anyone else:
 
     - ``discount`` helps price-sensitive customers who have lapsed;
     - ``free_shipping`` helps frequent shoppers with small baskets, rural ones most;
     - ``loyalty_points`` helps long-tenure loyalty members;
     - every offer slightly lowers conversion for very recent, heavy buyers.
 
-    Effects are additive on the probability scale. With ``outcome="continuous"`` the
-    uplift also scales with each customer's order value, and the discount gives away 20%
-    of every order, including those that would have happened anyway, so its revenue uplift
-    is negative for customers who buy regardless.
+    Effects are additive on the probability scale. With ``outcome="continuous"`` each offer
+    also costs the seller money on every order it applies to, including orders that would
+    have happened anyway: the discount gives away 20% of the order, free shipping costs $5
+    per order (more than a very small order is worth), and loyalty points cost 5% of the
+    order. Add ``contact_cost`` per contacted customer, and an offer loses money on lost
+    causes, sure things and customers outside its segment.
+
+    The scenario is designed: the segments and costs are chosen so that the lessons of
+    uplift modeling show up clearly, not estimated from any real business.
 
     Examples
     --------
@@ -407,13 +440,18 @@ def make_uplift_data(
     _check_count("n_noise_features", n_noise_features, 0)
     _check_arms(treatments, control_name)
     _check_shares(shares, len(treatments) + 1)
+    if outcome not in _OUTCOMES:
+        raise ValueError(f"outcome must be one of {_OUTCOMES}, got {outcome!r}")
+    if contact_cost is None:
+        contact_cost = DEFAULT_CONTACT_COST if outcome == "continuous" else 0.0
     _check_non_negative(
         heterogeneity=float(heterogeneity),
         effect_scale=float(effect_scale),
         confounding=float(confounding),
+        contact_cost=float(contact_cost),
     )
-    if outcome not in _OUTCOMES:
-        raise ValueError(f"outcome must be one of {_OUTCOMES}, got {outcome!r}")
+    if outcome == "binary" and contact_cost > 0:
+        raise ValueError("contact_cost applies only to outcome='continuous'")
 
     rng = np.random.default_rng(random_state)
     arms = [control_name, *treatments]
@@ -429,12 +467,16 @@ def make_uplift_data(
         mu = pd.DataFrame(prob_matrix, columns=arms)
         y = pd.Series(converted.astype(int), name="converted")
     else:
-        # Net revenue is conversion x order value x the share of it the seller keeps.
-        value = X["avg_order_value"].to_numpy(dtype=float)
-        margins = np.array([1.0, *(_MARGIN[name] for name in treatments)])
-        mu = pd.DataFrame(prob_matrix * value[:, None] * margins, columns=arms)
-        noise = rng.lognormal(-(_ORDER_VALUE_SIGMA**2) / 2, _ORDER_VALUE_SIGMA, n_samples)
-        revenue = converted * value * noise * margins[arm_index]
+        expected, revenue = _net_revenue(
+            rng,
+            X["avg_order_value"].to_numpy(dtype=float),
+            prob_matrix,
+            converted,
+            arm_index,
+            treatments,
+            float(contact_cost),
+        )
+        mu = pd.DataFrame(expected, columns=arms)
         y = pd.Series(np.round(revenue, 2), name="net_revenue")
 
     return UpliftDataset(

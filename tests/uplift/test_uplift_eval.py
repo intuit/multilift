@@ -582,7 +582,7 @@ class TestValidateUpliftPredictions:
 
 def _evaluate_against_truth(outcome: str, confounding: float = 0.0) -> dict[str, pd.DataFrame]:
     """Score fixed noisy predictions on simulated experiments, beside the true values."""
-    policy, bins, treat_all = [], [], []
+    policy, threshold_policy, bins, treat_all = [], [], [], []
     for seed in range(N_TRUTH_RUNS):
         data = make_uplift_data(
             N_TRUTH_SAMPLES, outcome=outcome, confounding=confounding, random_state=seed
@@ -603,6 +603,16 @@ def _evaluate_against_truth(outcome: str, confounding: float = 0.0) -> dict[str,
                 "high": high,
                 "truth": data.policy_value(recommended),
             }
+        )
+
+        # Pre-specified rule: the top offer if its predicted uplift is positive, else none.
+        best = np.asarray(data.treatment_names)[tau.argmax(axis=1)]
+        rule = np.where(tau.max(axis=1) > 0, best, data.control_name)
+        estimate, low, high = evaluator.metric_ate_optimal_policy(
+            data.t, data.y, tau, return_ci=True, threshold=0.0
+        )
+        threshold_policy.append(
+            {"estimate": estimate, "low": low, "high": high, "truth": data.policy_value(rule)}
         )
 
         binned, binned_se = evaluator.compute_binned_actual_uplift(
@@ -634,6 +644,7 @@ def _evaluate_against_truth(outcome: str, confounding: float = 0.0) -> dict[str,
             )
     return {
         "policy": pd.DataFrame(policy),
+        "threshold_policy": pd.DataFrame(threshold_policy),
         "bins": pd.concat(bins, ignore_index=True),
         "treat_all": pd.DataFrame(treat_all),
     }
@@ -653,11 +664,13 @@ def truth_runs(request) -> dict[str, pd.DataFrame]:
 class TestAgainstGroundTruth:
     """On randomized data with known uplift, estimates and intervals must match the truth."""
 
-    def test_policy_value_interval_covers_truth(self, truth_runs):
-        assert _coverage(truth_runs["policy"]) >= MIN_COVERAGE
+    @pytest.mark.parametrize("policy", ["policy", "threshold_policy"])
+    def test_policy_value_interval_covers_truth(self, truth_runs, policy):
+        assert _coverage(truth_runs[policy]) >= MIN_COVERAGE
 
-    def test_policy_value_estimate_is_unbiased(self, truth_runs):
-        error = truth_runs["policy"]["estimate"] - truth_runs["policy"]["truth"]
+    @pytest.mark.parametrize("policy", ["policy", "threshold_policy"])
+    def test_policy_value_estimate_is_unbiased(self, truth_runs, policy):
+        error = truth_runs[policy]["estimate"] - truth_runs[policy]["truth"]
         assert abs(error.mean()) <= 3 * error.std() / np.sqrt(len(error))
 
     def test_binned_uplift_intervals_cover_truth(self, truth_runs):
@@ -683,7 +696,7 @@ class TestGainCurveSummaryBox:
         return lines
 
     @staticmethod
-    def _expected(data, tau, sign: str) -> list[str]:
+    def _expected(data, tau) -> list[str]:
         evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
         curve = evaluator.compute_cumulative_gain_table(data.t, data.y, tau)
         peak = max(0.0, curve["cum_incremental_uplift"].max())
@@ -693,20 +706,43 @@ class TestGainCurveSummaryBox:
                 data.t, data.y, tau, treatment_name=name
             )["cum_incremental_uplift"].iloc[-1]
             margin = peak - everyone
-            assert (margin >= 0) == (sign == "+")
-            expected.append(f"Model vs everyone gets {name}: {sign}${abs(margin):,.2f}/customer")
+            sign = "+" if margin >= 0 else "-"
+            expected.append(f"Gain over giving everyone {name}: {sign}${abs(margin):,.2f}/customer")
         return expected
 
     def test_reports_policy_minus_each_treat_all_value(self):
         data = make_uplift_data(N_TRUTH_SAMPLES, outcome="continuous", random_state=0)
         tau = data.tau.to_numpy()
         lines = self._box_lines(data, tau)
-        for line in self._expected(data, tau, "+"):
+        for line in self._expected(data, tau):
             assert line in lines
 
     def test_negative_margin_has_a_minus_sign(self):
         data = make_uplift_data(N_TRUTH_SAMPLES, outcome="continuous", random_state=0)
         tau = -data.tau.to_numpy()
         lines = self._box_lines(data, tau)
-        for line in self._expected(data, tau, "-"):
+        expected = self._expected(data, tau)
+        assert any(": -$" in line for line in expected)
+        for line in expected:
             assert line in lines
+
+
+class TestPolicyThreshold:
+    """metric_ate_optimal_policy with a threshold leaves low-uplift customers untreated."""
+
+    def test_nobody_clears_the_threshold(self):
+        data = make_uplift_data(N_TRUTH_SAMPLES, random_state=0)
+        evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
+        tau = data.tau.to_numpy()
+        value, low, high = evaluator.metric_ate_optimal_policy(
+            data.t, data.y, tau, return_ci=True, threshold=float(tau.max()) + 1.0
+        )
+        assert (value, low, high) == (0.0, 0.0, 0.0)
+
+    def test_threshold_with_one_named_treatment_is_rejected(self):
+        data = make_uplift_data(1_000, random_state=0)
+        evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
+        with pytest.raises(ValueError, match="threshold"):
+            evaluator.metric_ate_optimal_policy(
+                data.t, data.y, data.tau.to_numpy(), treatment_name="discount", threshold=0.0
+            )

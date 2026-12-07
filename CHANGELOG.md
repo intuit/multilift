@@ -9,16 +9,23 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `multilift.datasets.make_uplift_data`: a simulated marketing experiment with up to three
-  offers whose effects differ by customer segment, binary or revenue outcomes, optional
-  confounded assignment, and the ground truth (`mu`, `tau`, `propensity`) returned in an
-  `UpliftDataset` with `subset`, `optimal_treatment` and `policy_value` helpers.
+  offers, each effective only for its own customer segment, binary or revenue outcomes,
+  optional confounded assignment, and the ground truth (`mu`, `tau`, `propensity`) returned
+  in an `UpliftDataset` with `subset`, `optimal_treatment` and `policy_value` helpers. On
+  revenue, each offer costs the seller money on every order it applies to, and
+  `contact_cost` (default $1.50) is charged per contacted customer, so the best policy leaves
+  many customers untreated.
+- `UpliftExploreEvaluator.metric_ate_optimal_policy` accepts `threshold`: customers whose
+  best predicted uplift is not above it are left untreated and count as zero, matching the
+  pipelines' `policy`. Without it, every customer is still assigned their top offer; the
+  docstring now says so instead of describing the threshold rule.
 
 ### Fixed
 
 - `SLearnerTuner` is now importable from `multilift.uplift`, matching `TLearnerTuner`.
 - `UpliftExploreEvaluator.plot_cumulative_gain_curve`: with several treatments, the summary
   box now compares the plotted policy's max gain with giving everyone each treatment
-  ("Model vs everyone gets ..."). It previously showed, under a "vs Treat-All" label, how
+  ("Gain over giving everyone ..."). It previously showed, under a "vs Treat-All" label, how
   much targeting each treatment alone beat giving that treatment to everyone. Negative
   differences now show a minus sign instead of "+$-".
 

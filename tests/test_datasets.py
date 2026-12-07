@@ -2,7 +2,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from multilift.datasets import TREATMENTS, UpliftDataset, make_uplift_data
+from multilift.datasets import (
+    DEFAULT_CONTACT_COST,
+    TREATMENTS,
+    UpliftDataset,
+    make_uplift_data,
+)
 from multilift.uplift import UpliftClassifierPipeline
 
 DEFAULT_RANDOM_SEED = 42
@@ -55,11 +60,13 @@ class TestStructure:
         assert binary_data.y.name == "converted"
         assert set(binary_data.y.unique()) == {0, 1}
 
-    def test_continuous_outcome_is_non_negative_revenue(self, continuous_data):
-        y = continuous_data.y
+    def test_continuous_outcome_is_net_revenue(self, continuous_data):
+        y, t = continuous_data.y, continuous_data.t
         assert y.name == "net_revenue"
-        assert (y >= 0).all()
-        assert 0 < (y > 0).mean() < MAX_BUYER_SHARE
+        assert (y[t == "control"] >= 0).all()
+        assert 0 < (y[t == "control"] > 0).mean() < MAX_BUYER_SHARE
+        # A contacted customer who does not buy costs the contact and nothing else.
+        assert (y[t != "control"] == -DEFAULT_CONTACT_COST).mean() > 1 - MAX_BUYER_SHARE
 
     def test_noise_features(self):
         data = make_uplift_data(100, n_noise_features=0, random_state=DEFAULT_RANDOM_SEED)
@@ -148,12 +155,28 @@ class TestGroundTruth:
         data = make_uplift_data(1_000, effect_scale=0.0, random_state=DEFAULT_RANDOM_SEED)
         assert (data.tau.abs() < TOL).all().all()
 
-    def test_zero_effect_scale_keeps_discount_margin_cost(self):
+    def test_zero_effect_scale_leaves_only_the_costs(self):
         data = make_uplift_data(
             1_000, outcome="continuous", effect_scale=0.0, random_state=DEFAULT_RANDOM_SEED
         )
-        assert (data.tau["discount"] < 0).all()
-        assert (data.tau[["free_shipping", "loyalty_points"]].abs() < TOL).all().all()
+        assert (data.tau < 0).all().all()
+
+    def test_contact_cost_shifts_every_offer_by_that_amount(self):
+        free = make_uplift_data(
+            1_000, outcome="continuous", contact_cost=0.0, random_state=DEFAULT_RANDOM_SEED
+        )
+        costly = make_uplift_data(
+            1_000, outcome="continuous", contact_cost=2.0, random_state=DEFAULT_RANDOM_SEED
+        )
+        np.testing.assert_allclose(costly.tau, free.tau - 2.0)
+        treated = free.t != "control"
+        np.testing.assert_allclose(costly.y[treated], free.y[treated] - 2.0, atol=0.006)
+        pd.testing.assert_series_equal(costly.y[~treated], free.y[~treated])
+
+    def test_binary_outcome_has_no_contact_cost(self):
+        default = make_uplift_data(1_000, random_state=DEFAULT_RANDOM_SEED)
+        free = make_uplift_data(1_000, contact_cost=0.0, random_state=DEFAULT_RANDOM_SEED)
+        pd.testing.assert_frame_equal(default.tau, free.tau)
 
     def test_effect_scale_multiplies_average_effect(self, binary_data):
         half = make_uplift_data(N_LARGE, effect_scale=0.5, random_state=DEFAULT_RANDOM_SEED)
@@ -269,6 +292,8 @@ class TestPolicy:
         ({"effect_scale": float("nan")}, "effect_scale"),
         ({"confounding": -0.5}, "confounding"),
         ({"n_noise_features": -1}, "n_noise_features"),
+        ({"contact_cost": -1.0, "outcome": "continuous"}, "contact_cost"),
+        ({"contact_cost": 1.0}, "only to outcome='continuous'"),
     ],
 )
 def test_invalid_arguments(kwargs, match):

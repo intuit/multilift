@@ -55,8 +55,10 @@ test.policy_value(pipeline.policy(test.X)["policy"])  # true gain per customer
 test.policy_value(test.optimal_treatment())           # best achievable gain
 ```
 
-Use `outcome="continuous"` for net revenue, `heterogeneity=0` for a world where targeting
-cannot help, and `confounding > 0` to mimic non-randomized, previously targeted data.
+Use `outcome="continuous"` for the seller's net revenue, where each offer has a cost and
+`contact_cost` is charged per contacted customer, so the best policy leaves many customers
+alone. Use `heterogeneity=0` for a world where every customer reacts the same way, and
+`confounding > 0` to mimic non-randomized, previously targeted data.
 
 ### Continuous outcomes
 
