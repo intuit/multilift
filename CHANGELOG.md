@@ -16,6 +16,17 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - `SLearnerTuner` is now importable from `multilift.uplift`, matching `TLearnerTuner`.
+- `UpliftExploreEvaluator.plot_cumulative_gain_curve`: with several treatments, the summary
+  box now compares the plotted policy's max gain with giving everyone each treatment
+  ("Model vs everyone gets ..."). It previously showed, under a "vs Treat-All" label, how
+  much targeting each treatment alone beat giving that treatment to everyone. Negative
+  differences now show a minus sign instead of "+$-".
+
+### Tests
+
+- `UpliftExploreEvaluator` estimates are checked against known uplift from
+  `make_uplift_data`: on randomized data the 95% intervals for the policy value, per-bin
+  uplift and treat-all uplift cover the truth, and on confounded data they do not.
 
 ## [0.1.0] - Unreleased
 

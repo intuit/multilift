@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from matplotlib.text import Text
 
+from multilift.datasets import make_uplift_data
 from multilift.uplift.eval import (
     UpliftExploreEvaluator,
     compute_best_uplift,
@@ -11,6 +13,7 @@ from multilift.uplift.eval import (
     plot_qini_curve,
     plot_uplift_bins,
 )
+from multilift.uplift.eval.utils import assign_bins
 
 # Test constants
 DEFAULT_N_BINS = 10
@@ -21,6 +24,14 @@ DEFAULT_RANDOM_SEED = 42
 EXPECTED_ROWS_AFTER_DROP = 3
 EXPECTED_ROWS_NO_DROP = 2
 HIGH_CORR_THRESHOLD = 0.99
+# Ground-truth checks: 95% intervals over simulated experiments. Coverage is held to 80%,
+# well under the nominal 95% to allow for sampling error over N_TRUTH_RUNS runs, but far
+# above what a biased estimator or a wrong standard error would reach.
+N_TRUTH_RUNS = 30
+N_TRUTH_SAMPLES = 20_000
+Z_95 = 1.959963984540054
+MIN_COVERAGE = 0.80
+MAX_CONFOUNDED_COVERAGE = 0.2
 
 
 @pytest.fixture(scope="module")
@@ -567,3 +578,135 @@ class TestValidateUpliftPredictions:
         eval_1 = UpliftExploreEvaluator("control", "treatment_A")
         with pytest.raises(ValueError, match="treatment_idx=1"):
             eval_1.validate_uplift_predictions(tau, y, t, treatment_idx=1)
+
+
+def _evaluate_against_truth(outcome: str, confounding: float = 0.0) -> dict[str, pd.DataFrame]:
+    """Score fixed noisy predictions on simulated experiments, beside the true values."""
+    policy, bins, treat_all = [], [], []
+    for seed in range(N_TRUTH_RUNS):
+        data = make_uplift_data(
+            N_TRUTH_SAMPLES, outcome=outcome, confounding=confounding, random_state=seed
+        )
+        true_tau = data.tau.to_numpy()
+        noise = np.random.default_rng(seed + 1_000).normal(0.0, true_tau.std(), true_tau.shape)
+        tau = true_tau + noise
+        evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
+
+        recommended = evaluator.get_recommended_treatment(tau)
+        estimate, low, high = evaluator.metric_ate_optimal_policy(
+            data.t, data.y, tau, return_ci=True
+        )
+        policy.append(
+            {
+                "estimate": estimate,
+                "low": low,
+                "high": high,
+                "truth": data.policy_value(recommended),
+            }
+        )
+
+        binned, binned_se = evaluator.compute_binned_actual_uplift(
+            data.t, data.y, tau, return_se=True
+        )
+        rows = np.arange(len(recommended))
+        true_gain = true_tau[rows, data.tau.columns.get_indexer(recommended)]
+        bin_of_row = assign_bins(pd.Series(compute_best_uplift(tau)), evaluator.n_bins)
+        bins.append(
+            pd.DataFrame(
+                {
+                    "estimate": binned["combined_uplift"].to_numpy(),
+                    "se": binned_se["se_combined"].to_numpy(),
+                    "truth": pd.Series(true_gain).groupby(bin_of_row.to_numpy()).mean().to_numpy(),
+                }
+            )
+        )
+
+        for name in data.treatment_names:
+            gain, gain_se = evaluator.compute_cumulative_gain_table(
+                data.t, data.y, tau, treatment_name=name, return_se=True
+            )
+            treat_all.append(
+                {
+                    "estimate": gain["cum_incremental_uplift"].iloc[-1],
+                    "se": gain_se.iloc[-1],
+                    "truth": data.ate[name],
+                }
+            )
+    return {
+        "policy": pd.DataFrame(policy),
+        "bins": pd.concat(bins, ignore_index=True),
+        "treat_all": pd.DataFrame(treat_all),
+    }
+
+
+def _coverage(frame: pd.DataFrame) -> float:
+    if "se" in frame:
+        return float(((frame["estimate"] - frame["truth"]).abs() <= Z_95 * frame["se"]).mean())
+    return float(((frame["low"] <= frame["truth"]) & (frame["truth"] <= frame["high"])).mean())
+
+
+@pytest.fixture(scope="module", params=["binary", "continuous"])
+def truth_runs(request) -> dict[str, pd.DataFrame]:
+    return _evaluate_against_truth(request.param)
+
+
+class TestAgainstGroundTruth:
+    """On randomized data with known uplift, estimates and intervals must match the truth."""
+
+    def test_policy_value_interval_covers_truth(self, truth_runs):
+        assert _coverage(truth_runs["policy"]) >= MIN_COVERAGE
+
+    def test_policy_value_estimate_is_unbiased(self, truth_runs):
+        error = truth_runs["policy"]["estimate"] - truth_runs["policy"]["truth"]
+        assert abs(error.mean()) <= 3 * error.std() / np.sqrt(len(error))
+
+    def test_binned_uplift_intervals_cover_truth(self, truth_runs):
+        assert _coverage(truth_runs["bins"]) >= MIN_COVERAGE
+
+    def test_treat_all_intervals_cover_true_ate(self, truth_runs):
+        assert _coverage(truth_runs["treat_all"]) >= MIN_COVERAGE
+
+    def test_intervals_miss_truth_without_randomization(self):
+        confounded = _evaluate_against_truth("binary", confounding=1.0)
+        assert _coverage(confounded["policy"]) <= MAX_CONFOUNDED_COVERAGE
+
+
+class TestGainCurveSummaryBox:
+    """The multi-treatment summary box compares the plotted policy with treating everyone."""
+
+    @staticmethod
+    def _box_lines(data, tau) -> list[str]:
+        evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
+        evaluator.plot_cumulative_gain_curve(data.t, data.y, tau, show_ci=False, show=False)
+        lines = [text.get_text() for text in plt.gcf().findobj(Text)]
+        plt.close("all")
+        return lines
+
+    @staticmethod
+    def _expected(data, tau, sign: str) -> list[str]:
+        evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
+        curve = evaluator.compute_cumulative_gain_table(data.t, data.y, tau)
+        peak = max(0.0, curve["cum_incremental_uplift"].max())
+        expected = []
+        for name in data.treatment_names:
+            everyone = evaluator.compute_cumulative_gain_table(
+                data.t, data.y, tau, treatment_name=name
+            )["cum_incremental_uplift"].iloc[-1]
+            margin = peak - everyone
+            assert (margin >= 0) == (sign == "+")
+            expected.append(f"Model vs everyone gets {name}: {sign}${abs(margin):,.2f}/customer")
+        return expected
+
+    def test_reports_policy_minus_each_treat_all_value(self):
+        data = make_uplift_data(N_TRUTH_SAMPLES, outcome="continuous", random_state=0)
+        tau = data.tau.to_numpy()
+        lines = self._box_lines(data, tau)
+        for line in self._expected(data, tau, "+"):
+            assert line in lines
+
+    def test_negative_margin_has_a_minus_sign(self):
+        data = make_uplift_data(N_TRUTH_SAMPLES, outcome="continuous", random_state=0)
+        tau = -data.tau.to_numpy()
+        lines = self._box_lines(data, tau)
+        for line in self._expected(data, tau, "-"):
+            assert line in lines

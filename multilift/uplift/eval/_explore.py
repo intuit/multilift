@@ -1690,8 +1690,10 @@ class UpliftExploreEvaluator:
         Summary Box Contents:
 
         - Max gain at peak bin (highest cumulative uplift achieved)
-        - Treat-all baseline (cumulative uplift at 100% coverage)
-        - Value of uplift targeting vs treat-all
+        - Single treatment: the treat-all baseline (cumulative uplift at 100% coverage)
+          and the value of targeting over it
+        - Several treatments: for each treatment, the max gain minus the gain from giving
+          that treatment to everyone ("Model vs everyone gets ...")
         - Value vs treat-none (total uplift vs no treatment)
         """
         from matplotlib.offsetbox import AnchoredOffsetbox, TextArea, VPacker
@@ -2015,22 +2017,17 @@ class UpliftExploreEvaluator:
                 )
                 lines.append(line1)
 
-                # Lines 2-N: Per-treatment uplift vs treat-all for that treatment
-                for idx, treat_name in enumerate(self.treatment_names):
-                    # Calculate cumulative gain for this specific treatment
+                # Lines 2-N: the plotted policy's peak vs giving everyone one treatment
+                for treat_name in self.treatment_names:
                     cg_treatment = self.compute_cumulative_gain_table(
-                        t, y, tau, treatment_idx=idx, population_size=population_size
+                        t, y, tau, treatment_name=treat_name, population_size=population_size
                     )
-                    peak_idx_treatment = cg_treatment["cum_incremental_uplift"].idxmax()
-                    peak_val_treatment = float(
-                        cg_treatment.loc[peak_idx_treatment, "cum_incremental_uplift"]
-                    )
-                    final_val_treatment = float(cg_treatment["cum_incremental_uplift"].iloc[-1])
-                    additional_vs_final_treatment = peak_val_treatment - final_val_treatment
-
+                    treat_all_val = float(cg_treatment["cum_incremental_uplift"].iloc[-1])
+                    margin = peak_val - treat_all_val
+                    sign = "+" if margin >= 0 else "-"
                     line_treatment = TextArea(
-                        f"Value of uplift vs Treat-All with {treat_name}: "
-                        f"+{format_value(additional_vs_final_treatment)}{unit_label}",
+                        f"Model vs everyone gets {treat_name}: "
+                        f"{sign}{format_value(abs(margin))}{unit_label}",
                         textprops=dict(fontsize=9),
                     )
                     lines.append(line_treatment)
