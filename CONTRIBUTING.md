@@ -83,6 +83,28 @@ make test
 Public API changes need a matching entry in `docs/api/uplift.rst`. Build and check the
 docs locally with `make docs`.
 
+## Releasing (maintainers)
+
+Releases are published to PyPI by `.github/workflows/release.yml` using
+[Trusted Publishing](https://docs.pypi.org/trusted-publishers/); no API tokens are stored.
+
+1. On a branch, bump `version` in `pyproject.toml`, and in `CHANGELOG.md` rename
+   `[Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `[Unreleased]`
+   section, and update the compare links at the bottom. Merge to `main`.
+2. Tag the merge commit and push the tag:
+
+   ```shell
+   git tag -s vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+3. The workflow runs CI, checks that the tag matches the package version, is on `main`,
+   and has a dated changelog entry, then publishes to TestPyPI. Approve the `pypi`
+   deployment in the Actions run to publish to PyPI; a GitHub Release is created after.
+
+To rehearse without releasing, run the workflow manually from the Actions tab: it builds
+the selected ref and publishes to TestPyPI only.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the
