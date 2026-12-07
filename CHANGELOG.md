@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `multilift.datasets.make_uplift_data`: a simulated marketing experiment with up to three
+  offers whose effects differ by customer segment, binary or revenue outcomes, optional
+  confounded assignment, and the ground truth (`mu`, `tau`, `propensity`) returned in an
+  `UpliftDataset` with `subset`, `optimal_treatment` and `policy_value` helpers.
+
 ### Fixed
 
 - `SLearnerTuner` is now importable from `multilift.uplift`, matching `TLearnerTuner`.
