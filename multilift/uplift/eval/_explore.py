@@ -615,7 +615,7 @@ class UpliftExploreEvaluator:
 
         df["tau_best"] = compute_best_uplift(tau)
         df["bin"] = assign_bins(df["tau_best"], self.n_bins)
-        df["recommended_treatment"] = self.get_recommended_treatment(tau)
+        df["recommended_treatment"] = self.get_recommended_treatment(tau).to_numpy()
 
         for i, _ in enumerate(self.treatment_names):
             agg_df, assigned_bins = compute_binned_uplift(
@@ -2799,7 +2799,7 @@ class UpliftExploreEvaluator:
             recommended = self._get_recommended_policy(tau_arr, threshold)
 
         # Create a dataframe for easier manipulation
-        data = pd.DataFrame({"t": t, "y": y, "recommended": recommended})
+        data = pd.DataFrame({"t": t, "y": y, "recommended": recommended.to_numpy()})
 
         treatment_effects = []
         treatment_weights = []
@@ -3428,7 +3428,7 @@ class UpliftExploreEvaluator:
         raw_data_by_group = {}
         for group in groups:
             mask = recommendation_df["recommended"] == group
-            raw_data_by_group[group] = X.loc[mask, covariates]
+            raw_data_by_group[group] = X.loc[mask.to_numpy(), covariates]
 
         # Calculate means/proportions for each covariate by group
         results = {}

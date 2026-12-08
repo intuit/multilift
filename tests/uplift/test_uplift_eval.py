@@ -746,3 +746,82 @@ class TestPolicyThreshold:
             evaluator.metric_ate_optimal_policy(
                 data.t, data.y, data.tau.to_numpy(), treatment_name="discount", threshold=0.0
             )
+
+
+# Each call takes (evaluator, t, y, tau, X) and returns what the method returns.
+INDEX_CASES = {
+    "compute_uplift": lambda ev, t, y, tau, X: ev.compute_uplift(t, y, tau),
+    "compute_binned_uplift": lambda ev, t, y, tau, X: ev.compute_binned_uplift(t, y, tau),
+    "compute_binned_actual_uplift": lambda ev, t, y, tau, X: ev.compute_binned_actual_uplift(
+        t, y, tau
+    ),
+    "compute_cumulative_gain_table": lambda ev, t, y, tau, X: ev.compute_cumulative_gain_table(
+        t, y, tau
+    ),
+    "metric_ate_optimal_policy": lambda ev, t, y, tau, X: ev.metric_ate_optimal_policy(
+        t, y, tau, return_ci=True
+    ),
+    "metric_ate_optimal_policy_threshold": lambda ev, t, y, tau, X: ev.metric_ate_optimal_policy(
+        t, y, tau, return_ci=True, threshold=0.0
+    ),
+    "metric_max_business_value": lambda ev, t, y, tau, X: ev.metric_max_business_value(t, y, tau),
+    "metric_avg_value_at_coverage": lambda ev, t, y, tau, X: ev.metric_avg_value_at_coverage(
+        t, y, tau
+    ),
+    "permutation_test": lambda ev, t, y, tau, X: ev.permutation_test(t, y, tau, n_permutations=5),
+    "validate_uplift_predictions": lambda ev, t, y, tau, X: ev.validate_uplift_predictions(
+        tau, y, t, treatment_idx=0
+    ),
+    "describe_average_customer": lambda ev, t, y, tau, X: ev.describe_average_customer(
+        tau, X, ["tenure_months", "is_member", "frequency"]
+    ),
+}
+
+
+def _assert_same_result(expected, actual) -> None:
+    """Assert two results match row by row, ignoring the index labels of the inputs."""
+    if isinstance(expected, pd.DataFrame):
+        pd.testing.assert_frame_equal(
+            expected.reset_index(drop=True), actual.reset_index(drop=True), check_dtype=False
+        )
+    elif isinstance(expected, dict):
+        assert expected.keys() == actual.keys()
+        for key in expected:
+            _assert_same_result(expected[key], actual[key])
+    elif isinstance(expected, tuple | list):
+        assert len(expected) == len(actual)
+        for left, right in zip(expected, actual, strict=True):
+            _assert_same_result(left, right)
+    elif isinstance(expected, str):
+        assert expected == actual
+    else:
+        np.testing.assert_allclose(np.asarray(actual, float), np.asarray(expected, float))
+
+
+@pytest.fixture(scope="module")
+def index_data():
+    data = make_uplift_data(4_000, outcome="continuous", random_state=DEFAULT_RANDOM_SEED)
+    evaluator = UpliftExploreEvaluator(data.control_name, *data.treatment_names)
+    return evaluator, data.t, data.y, data.tau.to_numpy(), data.X
+
+
+class TestInputIndex:
+    """Results depend on row order only, not on the index labels of t, y and X.
+
+    A held-out set from ``train_test_split`` keeps the original, shuffled labels; matching
+    rows by label instead of position would silently pair customers with the wrong
+    recommendations.
+    """
+
+    @pytest.mark.parametrize("index", ["shuffled", "offset"])
+    @pytest.mark.parametrize("case", INDEX_CASES)
+    def test_index_labels_do_not_change_the_result(self, index_data, case, index):
+        evaluator, t, y, tau, X = index_data
+        n = len(t)
+        labels = (
+            np.random.default_rng(0).permutation(n) if index == "shuffled" else np.arange(n) + n
+        )
+        relabelled = [frame.set_axis(labels) for frame in (t, y, X)]
+        expected = INDEX_CASES[case](evaluator, t, y, tau, X)
+        actual = INDEX_CASES[case](evaluator, *relabelled[:2], tau, relabelled[2])
+        _assert_same_result(expected, actual)

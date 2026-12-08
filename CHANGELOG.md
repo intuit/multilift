@@ -28,6 +28,11 @@ All notable changes to this project are documented here. The format follows
   ("Gain over giving everyone ..."). It previously showed, under a "vs Treat-All" label, how
   much targeting each treatment alone beat giving that treatment to everyone. Negative
   differences now show a minus sign instead of "+$-".
+- `UpliftExploreEvaluator`: `metric_ate_optimal_policy`, `compute_uplift`,
+  `compute_binned_uplift` (and so `plot_binned_uplift` and `plot_treatment`) and
+  `describe_average_customer` matched each customer's recommended treatment to `t`, `y` and
+  `X` by index label rather than by position. Inputs without a 0..n-1 index, such as a
+  held-out set from `train_test_split`, silently gave wrong results.
 
 ### Tests
 
