@@ -60,6 +60,9 @@ Use `outcome="continuous"` for the seller's net revenue, where each offer has a 
 alone. Use `heterogeneity=0` for a world where every customer reacts the same way, and
 `confounding > 0` to mimic non-randomized, previously targeted data.
 
+[`examples/synthetic_walkthrough.md`](examples/synthetic_walkthrough.md) walks through
+fitting and evaluating a model on this data and grading the evaluation against the truth.
+
 ### Continuous outcomes
 
 ```python

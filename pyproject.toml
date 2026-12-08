@@ -63,6 +63,14 @@ sphinx = ">=7.0,<8"
 sphinx-rtd-theme = "^3.0.2"
 sphinx-autodoc-typehints = ">=1.25,<2"
 
+[tool.poetry.group.examples]
+optional = true
+
+[tool.poetry.group.examples.dependencies]
+jupyterlab = "^4.0"
+ipywidgets = "^8.0"
+nbconvert = "^7.0"
+
 
 [tool.black]
 line-length = 100
