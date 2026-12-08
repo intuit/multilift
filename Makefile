@@ -1,4 +1,4 @@
-.PHONY: clean lint tox test setup docs docs-clean
+.PHONY: clean lint tox test setup docs docs-clean examples
 
 clean:
 	@rm -rf build dist .eggs *.egg-info
@@ -31,3 +31,6 @@ docs:
 
 docs-clean:
 	rm -rf docs/_build
+
+examples:
+	poetry run jupyter nbconvert --to markdown --execute examples/synthetic_walkthrough.ipynb

@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
   best predicted uplift is not above it are left untreated and count as zero, matching the
   pipelines' `policy`. Without it, every customer is still assigned their top offer; the
   docstring now says so instead of describing the threshold rule.
+- `examples/synthetic_walkthrough.ipynb`, with a rendered Markdown copy: evaluating a
+  multi-treatment model on simulated data and checking each metric against the true uplift.
+  Run it with the optional `examples` dependency group.
 
 ### Fixed
 
