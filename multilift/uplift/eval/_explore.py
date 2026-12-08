@@ -615,7 +615,7 @@ class UpliftExploreEvaluator:
 
         df["tau_best"] = compute_best_uplift(tau)
         df["bin"] = assign_bins(df["tau_best"], self.n_bins)
-        df["recommended_treatment"] = self.get_recommended_treatment(tau)
+        df["recommended_treatment"] = self.get_recommended_treatment(tau).to_numpy()
 
         for i, _ in enumerate(self.treatment_names):
             agg_df, assigned_bins = compute_binned_uplift(
@@ -1690,8 +1690,10 @@ class UpliftExploreEvaluator:
         Summary Box Contents:
 
         - Max gain at peak bin (highest cumulative uplift achieved)
-        - Treat-all baseline (cumulative uplift at 100% coverage)
-        - Value of uplift targeting vs treat-all
+        - Single treatment: the treat-all baseline (cumulative uplift at 100% coverage)
+          and the value of targeting over it
+        - Several treatments: for each treatment, the max gain minus the gain from giving
+          that treatment to everyone ("Gain over giving everyone ...")
         - Value vs treat-none (total uplift vs no treatment)
         """
         from matplotlib.offsetbox import AnchoredOffsetbox, TextArea, VPacker
@@ -2015,22 +2017,17 @@ class UpliftExploreEvaluator:
                 )
                 lines.append(line1)
 
-                # Lines 2-N: Per-treatment uplift vs treat-all for that treatment
-                for idx, treat_name in enumerate(self.treatment_names):
-                    # Calculate cumulative gain for this specific treatment
+                # Lines 2-N: the plotted policy's peak vs giving everyone one treatment
+                for treat_name in self.treatment_names:
                     cg_treatment = self.compute_cumulative_gain_table(
-                        t, y, tau, treatment_idx=idx, population_size=population_size
+                        t, y, tau, treatment_name=treat_name, population_size=population_size
                     )
-                    peak_idx_treatment = cg_treatment["cum_incremental_uplift"].idxmax()
-                    peak_val_treatment = float(
-                        cg_treatment.loc[peak_idx_treatment, "cum_incremental_uplift"]
-                    )
-                    final_val_treatment = float(cg_treatment["cum_incremental_uplift"].iloc[-1])
-                    additional_vs_final_treatment = peak_val_treatment - final_val_treatment
-
+                    treat_all_val = float(cg_treatment["cum_incremental_uplift"].iloc[-1])
+                    margin = peak_val - treat_all_val
+                    sign = "+" if margin >= 0 else "-"
                     line_treatment = TextArea(
-                        f"Value of uplift vs Treat-All with {treat_name}: "
-                        f"+{format_value(additional_vs_final_treatment)}{unit_label}",
+                        f"Gain over giving everyone {treat_name}: "
+                        f"{sign}{format_value(abs(margin))}{unit_label}",
                         textprops=dict(fontsize=9),
                     )
                     lines.append(line_treatment)
@@ -2631,15 +2628,16 @@ class UpliftExploreEvaluator:
         treatment_idx: int | None = None,
         return_ci: bool = False,
         confidence_level: float = 0.95,
+        threshold: float | None = None,
     ) -> float | tuple[float, float, float]:
         """
         Calculate the Average Treatment Effect (ATE) of the optimal treatment policy.
 
-        The optimal policy assigns each individual to the treatment with the highest
-        predicted uplift, or to control if all predicted uplifts are negative. This metric
-        evaluates the average effect of following this personalized treatment assignment
-        strategy. Specifically, it measures the average treatment effect if everyone is
-        treated according to the model's recommendations.
+        By default the policy assigns every individual the treatment with the highest
+        predicted uplift, even when that uplift is negative. With ``threshold``, individuals
+        whose highest predicted uplift is not above it are left untreated, the same rule as
+        ``UpliftRegressorPipeline.policy``. This metric evaluates the average effect per
+        individual of following that policy.
 
         For single-treatment models, this is the standard ATE: mean(y|treatment) - mean(y|control).
         For multi-treatment models, this is the weighted average treatment effect where weights
@@ -2664,6 +2662,10 @@ class UpliftExploreEvaluator:
             If True, returns confidence intervals along with the ATE.
         confidence_level : float, default=0.95
             Confidence level for intervals (e.g., 0.95 for 95% CI). Only used if return_ci=True.
+        threshold : float, optional
+            Minimum predicted uplift for an individual to be treated. Untreated individuals
+            count as zero effect, so the result stays an average over everyone. Cannot be
+            used with treatment_name or treatment_idx.
 
         Returns
         -------
@@ -2674,17 +2676,22 @@ class UpliftExploreEvaluator:
         Notes
         -----
         **Single Treatment Case:**
+
         - Calculates standard ATE: mean(y | t=treatment) - mean(y | t=control)
         - This is the average effect across the entire test population
 
         **Multi-Treatment Case (Optimal Policy):**
+
         - For each treatment, calculates: mean(y | t=i, recommended=i)
         - mean(y | t=control, recommended=i)
         - Weights each treatment effect by the proportion of people recommended that treatment
         - Returns: Σ [weight_i * treatment_effect_i]
         - This represents the expected ATE if everyone follows the model's recommendations
+        - With ``threshold``, people left untreated contribute zero, and the weights stay
+          shares of everyone, so the result is the gain per person over treating no one
 
         **Confidence Intervals:**
+
         - Calculated using standard errors: SE = sqrt(var_t/n_t + var_c/n_c)
         - CI = ATE ± z * SE, where z is the z-score for the specified confidence level
         - For multi-treatment, uses weighted combination of individual SEs
@@ -2744,9 +2751,12 @@ class UpliftExploreEvaluator:
                 )
             treatment_idx = self.treatment_names.index(treatment_name)
 
+        if threshold is not None and treatment_idx is not None:
+            raise ValueError("threshold cannot be combined with treatment_name or treatment_idx")
+
         # Determine if this is a single-treatment scenario
         n_treatments = len(self.treatment_names)
-        is_single_treatment = treatment_idx is not None or n_treatments == 1
+        is_single_treatment = treatment_idx is not None or (n_treatments == 1 and threshold is None)
 
         if is_single_treatment:
             # Single treatment case: standard ATE
@@ -2783,10 +2793,13 @@ class UpliftExploreEvaluator:
 
         # Multi-treatment case: weighted ATE across recommended treatments
         # Get recommended treatment for each individual
-        recommended = self.get_recommended_treatment(tau_arr)
+        if threshold is None:
+            recommended = self.get_recommended_treatment(tau_arr)
+        else:
+            recommended = self._get_recommended_policy(tau_arr, threshold)
 
         # Create a dataframe for easier manipulation
-        data = pd.DataFrame({"t": t, "y": y, "recommended": recommended})
+        data = pd.DataFrame({"t": t, "y": y, "recommended": recommended.to_numpy()})
 
         treatment_effects = []
         treatment_weights = []
@@ -2826,7 +2839,9 @@ class UpliftExploreEvaluator:
 
         # Calculate weighted average ATE
         if len(treatment_effects) > 0:
-            total_weight = sum(treatment_weights)
+            # Untreated individuals keep their share of the weight, with zero effect.
+            untreated_weight = float((recommended == self.control_name).mean())
+            total_weight = sum(treatment_weights) + untreated_weight
             normalized_weights = [w / total_weight for w in treatment_weights]
             ate = float(sum(eff * w for eff, w in zip(treatment_effects, normalized_weights)))
 
@@ -2843,10 +2858,10 @@ class UpliftExploreEvaluator:
 
                 return ate, float(ci_low), float(ci_high)
             return ate
-        # No valid treatment effects calculated
-        if return_ci:
-            return np.nan, np.nan, np.nan
-        return np.nan
+        # Nothing estimable: zero if the threshold leaves everyone untreated, else unknown
+        nobody_treated = threshold is not None and (recommended == self.control_name).all()
+        ate = 0.0 if nobody_treated else np.nan
+        return (ate, ate, ate) if return_ci else ate
 
     def metric_avg_value_at_coverage(
         self,
@@ -3413,7 +3428,7 @@ class UpliftExploreEvaluator:
         raw_data_by_group = {}
         for group in groups:
             mask = recommendation_df["recommended"] == group
-            raw_data_by_group[group] = X.loc[mask, covariates]
+            raw_data_by_group[group] = X.loc[mask.to_numpy(), covariates]
 
         # Calculate means/proportions for each covariate by group
         results = {}

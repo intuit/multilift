@@ -33,6 +33,7 @@ napoleon_include_private_with_doc = False
 napoleon_include_special_with_doc = True
 napoleon_use_param = True
 napoleon_use_rtype = True
+napoleon_use_ivar = True
 napoleon_type_aliases = None
 
 # Autodoc settings

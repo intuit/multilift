@@ -23,6 +23,8 @@ treatment (if any) to assign to each unit.
 - **Evaluation** — Qini curves and AUC, binned uplift, inverse-propensity weighting,
   and separate evaluators for randomized (`explore`) and policy-assigned (`exploit`) data
 - **Tuning** — randomized search with Qini or top-decile scoring
+- **Synthetic data** — a simulated multi-offer experiment with known true uplift, for
+  learning, testing, and checking evaluation metrics against the truth
 
 ## Installation
 
@@ -33,6 +35,30 @@ pip install multilift
 Requires Python 3.11 or newer.
 
 ## Quick Start
+
+### Try it on synthetic data
+
+`make_uplift_data` simulates a marketing test with three offers in which each offer works
+for a different kind of customer, and returns the true uplift alongside the observed data.
+
+```python
+from multilift.datasets import make_uplift_data
+
+data = make_uplift_data(40_000, random_state=0)
+data.X, data.t, data.y   # features, assigned arm, conversion (0/1)
+data.tau                 # true uplift of each offer, per customer
+data.ate                 # true average effect of each offer
+
+train, test = data.subset(range(20_000)), data.subset(range(20_000, 40_000))
+# ... fit a pipeline on train.X, train.t, train.y, then score its policy against the truth
+test.policy_value(pipeline.policy(test.X)["policy"])  # true gain per customer
+test.policy_value(test.optimal_treatment())           # best achievable gain
+```
+
+Use `outcome="continuous"` for the seller's net revenue, where each offer has a cost and
+`contact_cost` is charged per contacted customer, so the best policy leaves many customers
+alone. Use `heterogeneity=0` for a world where every customer reacts the same way, and
+`confounding > 0` to mimic non-randomized, previously targeted data.
 
 ### Continuous outcomes
 
@@ -158,6 +184,13 @@ best_pipeline = tuner.fit_best(X_train, t_train, y_train)
 | `plot_qini_curve` / `plot_uplift_bins` | Plotting helpers |
 | `UpliftExploreEvaluator` | Evaluation on randomized data |
 | `UpliftExploitEvaluator` | Evaluation on policy-assigned data |
+
+### Datasets (`multilift.datasets`)
+
+| Name | Description |
+|------|-------------|
+| `make_uplift_data` | Simulated multi-treatment experiment with known ground truth |
+| `UpliftDataset` | Observed data plus true outcomes, uplift, and propensities |
 
 ### Preprocessing
 

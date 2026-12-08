@@ -68,6 +68,7 @@ Contents
    :caption: API Reference
 
    api/uplift
+   api/datasets
 
 Indices and tables
 ------------------
