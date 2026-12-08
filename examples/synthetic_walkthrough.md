@@ -72,7 +72,7 @@ data
 
 
 ```python
-data.X.head()
+data.X
 ```
 
 
@@ -174,9 +174,134 @@ data.X.head()
       <td>1.06</td>
       <td>-1.30</td>
     </tr>
+    <tr>
+      <th>...</th>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+      <td>...</td>
+    </tr>
+    <tr>
+      <th>199995</th>
+      <td>30</td>
+      <td>0</td>
+      <td>2</td>
+      <td>130</td>
+      <td>33.78</td>
+      <td>0.13</td>
+      <td>app</td>
+      <td>rural</td>
+      <td>-1.01</td>
+      <td>-0.53</td>
+    </tr>
+    <tr>
+      <th>199996</th>
+      <td>51</td>
+      <td>0</td>
+      <td>4</td>
+      <td>12</td>
+      <td>75.41</td>
+      <td>0.36</td>
+      <td>web</td>
+      <td>urban</td>
+      <td>0.08</td>
+      <td>0.61</td>
+    </tr>
+    <tr>
+      <th>199997</th>
+      <td>18</td>
+      <td>0</td>
+      <td>4</td>
+      <td>41</td>
+      <td>47.20</td>
+      <td>0.27</td>
+      <td>web</td>
+      <td>urban</td>
+      <td>0.60</td>
+      <td>-0.69</td>
+    </tr>
+    <tr>
+      <th>199998</th>
+      <td>35</td>
+      <td>1</td>
+      <td>5</td>
+      <td>27</td>
+      <td>43.00</td>
+      <td>0.26</td>
+      <td>web</td>
+      <td>suburban</td>
+      <td>1.10</td>
+      <td>-0.02</td>
+    </tr>
+    <tr>
+      <th>199999</th>
+      <td>21</td>
+      <td>0</td>
+      <td>1</td>
+      <td>27</td>
+      <td>56.77</td>
+      <td>0.43</td>
+      <td>web</td>
+      <td>rural</td>
+      <td>-0.13</td>
+      <td>-0.98</td>
+    </tr>
   </tbody>
 </table>
+<p>200000 rows × 10 columns</p>
 </div>
+
+
+
+
+```python
+data.y
+```
+
+
+
+
+    0         -1.50
+    1         -1.50
+    2         37.37
+    3         -1.50
+    4         20.28
+              ...  
+    199995     0.00
+    199996    -1.50
+    199997    -1.50
+    199998    -1.50
+    199999     0.00
+    Name: net_revenue, Length: 200000, dtype: float64
+
+
+
+
+```python
+data.t
+```
+
+
+
+
+    0         loyalty_points
+    1          free_shipping
+    2               discount
+    3          free_shipping
+    4         loyalty_points
+                   ...      
+    199995           control
+    199996     free_shipping
+    199997    loyalty_points
+    199998     free_shipping
+    199999           control
+    Name: treatment, Length: 200000, dtype: object
 
 
 
@@ -452,7 +577,7 @@ print(f"Best predicted uplift is positive for {(tau.max(axis=1) > 0).mean():.0%}
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_20_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_22_0.png)
     
 
 
@@ -472,7 +597,7 @@ evaluator.plot_binned_treatment_mix(tau)
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_22_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_24_0.png)
     
 
 
@@ -489,7 +614,7 @@ _ = evaluator.plot_binned_actual_uplift(test.t, test.y, tau, show_ci=False)
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_24_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_26_0.png)
     
 
 
@@ -502,7 +627,7 @@ _ = evaluator.plot_binned_actual_uplift(test.t, test.y, tau, show_ci=True)
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_26_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_28_0.png)
     
 
 
@@ -518,7 +643,7 @@ evaluator.plot_cumulative_gain_curve(test.t, test.y, tau, show_ci=False)
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_28_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_30_0.png)
     
 
 
@@ -532,7 +657,7 @@ evaluator.plot_cumulative_gain_curve(test.t, test.y, tau)
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_30_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_32_0.png)
     
 
 
@@ -745,7 +870,7 @@ print(
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_36_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_38_0.png)
     
 
 
@@ -1005,7 +1130,7 @@ flat_evaluator.plot_binned_treatment_mix(flat_tau)
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_46_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_48_0.png)
     
 
 
@@ -1026,7 +1151,7 @@ print(
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_48_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_50_0.png)
     
 
 
