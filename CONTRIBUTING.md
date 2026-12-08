@@ -39,7 +39,8 @@ make test
 2. Write a failing test first where practical — the suite is the specification.
 3. Implement the change.
 4. Run `make lint` and `make test` until both pass.
-5. Open a pull request describing the motivation and the approach.
+5. Open a pull request describing the motivation and the approach. Leave `CHANGELOG.md`
+   alone: maintainers write it at release time from the merged pull requests.
 
 ## Code standards
 
@@ -88,9 +89,10 @@ docs locally with `make docs`.
 Releases are published to PyPI by `.github/workflows/release.yml` using
 [Trusted Publishing](https://docs.pypi.org/trusted-publishers/); no API tokens are stored.
 
-1. On a branch, bump `version` in `pyproject.toml`, and in `CHANGELOG.md` rename
-   `[Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `[Unreleased]`
-   section, and update the compare links at the bottom. Merge to `main`.
+1. On a branch, bump `version` in `pyproject.toml`. In `CHANGELOG.md`, add a
+   `## [X.Y.Z] - YYYY-MM-DD` section under `[Unreleased]` covering the pull requests
+   merged since the last release, and update the compare links at the bottom. Merge to
+   `main`.
 2. Tag the merge commit and push the tag:
 
    ```shell
