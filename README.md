@@ -61,7 +61,8 @@ alone. Use `heterogeneity=0` for a world where every customer reacts the same wa
 `confounding > 0` to mimic non-randomized, previously targeted data.
 
 [`examples/synthetic_walkthrough.md`](examples/synthetic_walkthrough.md) walks through
-fitting and evaluating a model on this data and grading the evaluation against the truth.
+fitting and evaluating a model on this data, grading the evaluation against the truth, and
+reading a second test in which the model picks the offers.
 
 ### Continuous outcomes
 

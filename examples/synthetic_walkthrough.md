@@ -1,16 +1,13 @@
 # Evaluating a multi-treatment uplift model against the truth
 
-A real experiment never reveals each customer's true uplift, so every evaluation metric is an
-estimate you cannot check. This notebook uses `make_uplift_data`, a simulated marketing test whose
-true uplift is known, to walk through the checks in `UpliftExploreEvaluator` and then grade them
-against the truth.
+Steps in this notebook:
 
 1. Simulate a randomized test with three offers.
 2. Fit a T-learner with `UpliftRegressorPipeline`.
 3. Evaluate it on held-out customers, as you would on a real experiment.
 4. Compare the estimates with the truth.
-5. Repeat on two control worlds: one where every customer reacts the same way, and one where
-   the data was not randomized.
+5. Simulate a second test in which the model picks the offers, and read it with
+   `UpliftExploitEvaluator`.
 
 The scenario is designed: the segments and costs are chosen so the lessons show up clearly, not
 estimated from a real business. Every number is reproducible: the data, the split and the models
@@ -38,7 +35,7 @@ from scipy.stats import norm
 
 from multilift.datasets import UpliftDataset, make_uplift_data
 from multilift.uplift import UpliftRegressorPipeline
-from multilift.uplift.eval import UpliftExploreEvaluator
+from multilift.uplift.eval import UpliftExploitEvaluator, UpliftExploreEvaluator
 
 warnings.filterwarnings("ignore", message="X does not have valid feature names")
 pd.set_option("display.precision", 2)
@@ -51,11 +48,9 @@ Z_95 = norm.ppf(0.975)
 ## 1. Simulate the experiment
 
 200,000 customers are split at random four ways: no offer (control), a 20% discount, free
-shipping, or loyalty points. The outcome is the seller's net revenue in the following 30 days.
-Each offer costs money on every order it applies to, including orders that would have happened
-anyway (20% of the order for the discount, $5 per order for free shipping, 5% for loyalty
-points), and every contacted customer costs $1.50. So an offer only pays where it changes
-behaviour.
+shipping, or loyalty points.
+
+The outcome: The seller's net revenue in the following 30 days.
 
 
 ```python
@@ -514,18 +509,70 @@ def fit_model(dataset: UpliftDataset) -> tuple[UpliftDataset, UpliftRegressorPip
 
 
 test, model = fit_model(data)
-tau = model.predict(test.X).to_numpy()
+tau = model.predict(test.X)
 tau[:5]
 ```
 
 
 
 
-    array([[ -6.8761578 ,  -3.6808565 ,   9.390087  ],
-           [-22.79263   , -25.893015  ,  -1.5310621 ],
-           [ -1.1804601 ,   2.2742057 ,  -0.36492392],
-           [ -5.207739  ,  -9.6441145 ,   8.206248  ],
-           [-13.407696  , -26.88744   , -15.772385  ]], dtype=float32)
+<div>
+<style scoped>
+    .dataframe tbody tr th:only-of-type {
+        vertical-align: middle;
+    }
+
+    .dataframe tbody tr th {
+        vertical-align: top;
+    }
+
+    .dataframe thead th {
+        text-align: right;
+    }
+</style>
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>discount</th>
+      <th>free_shipping</th>
+      <th>loyalty_points</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>-6.88</td>
+      <td>-3.68</td>
+      <td>9.39</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>-22.79</td>
+      <td>-25.89</td>
+      <td>-1.53</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>-1.18</td>
+      <td>2.27</td>
+      <td>-0.36</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>-5.21</td>
+      <td>-9.64</td>
+      <td>8.21</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>-13.41</td>
+      <td>-26.89</td>
+      <td>-15.77</td>
+    </tr>
+  </tbody>
+</table>
+</div>
 
 
 
@@ -571,6 +618,7 @@ stops paying.
 
 
 ```python
+tau = tau.to_numpy()
 evaluator.plot_predicted_uplift(tau)
 print(f"Best predicted uplift is positive for {(tau.max(axis=1) > 0).mean():.0%} of customers")
 ```
@@ -638,26 +686,12 @@ rise steeply, then flatten and fall once the remaining customers lose money.
 
 
 ```python
-evaluator.plot_cumulative_gain_curve(test.t, test.y, tau, show_ci=False)
-```
-
-
-    
-![png](synthetic_walkthrough_files/synthetic_walkthrough_30_0.png)
-    
-
-
-The same curve with a 95% band. The summary box compares the curve's peak with treating no
-one and with giving everyone each single offer:
-
-
-```python
 evaluator.plot_cumulative_gain_curve(test.t, test.y, tau)
 ```
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_32_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_30_0.png)
     
 
 
@@ -870,7 +904,7 @@ print(
 
 
     
-![png](synthetic_walkthrough_files/synthetic_walkthrough_38_0.png)
+![png](synthetic_walkthrough_files/synthetic_walkthrough_36_0.png)
     
 
 
@@ -942,8 +976,8 @@ def grade(test: UpliftDataset, model: UpliftRegressorPipeline) -> pd.DataFrame:
     )
 
 
-grades = {"main": grade(test, model)}
-grades["main"]
+main = grade(test, model)
+main
 ```
 
 
@@ -1076,56 +1110,203 @@ seeds
 
 
 
-## 5. Two control worlds
+## 5. Model Deployment in practice
 
-The same checks should give different answers when the world is different.
+Part 3 estimated what the model's policy is worth from the first experiment. The usual next step
+is a second randomized test that runs the policy itself. New customers are put at random into
+recipes, and each recipe decides who gets which offer:
 
-- **Every customer reacts the same way.** On conversion with `heterogeneity=0`, each offer lifts
-  everyone's chance of buying by the same amount, so no policy beats sending everyone the best
-  offer. (On revenue, costs make the uplift vary with basket size even then, so this world uses
-  conversion: values are in conversion points, not dollars.)
-- **The data was not randomized.** With `confounding=1` customers who would buy anyway were more
-  likely to get an offer, as after a campaign targeted with a response model.
+- **no offer** for anyone,
+- **model, threshold \$0**: the model's policy from part 2,
+- **model, threshold \$5**: a stricter policy that sends an offer only when the predicted gain is
+  above \$5, about the top quarter of customers,
+- **loyalty for everyone**: the best single offer.
+
+The threshold is a business decision, fixed before the test.
+
+The simulator has already given each new customer a random offer, so a customer is kept when that
+offer is the one their recipe would send. Offers were assigned at random, so the kept customers
+are a random quarter of every recipe.
 
 
 ```python
-flat = make_uplift_data(N_CUSTOMERS, outcome="binary", heterogeneity=0, random_state=SEED)
-confounded = make_uplift_data(
-    N_CUSTOMERS, outcome="continuous", confounding=1.0, random_state=SEED
+new = make_uplift_data(2 * N_CUSTOMERS, outcome="continuous", random_state=SEED + 1)
+new_tau = model.predict(new.X)
+NO_OFFER = "no offer"
+recipes = {
+    "model, threshold $0": model.policy(new.X, threshold=0.0)["policy"],
+    "model, threshold $5": model.policy(new.X, threshold=5.0)["policy"],
+    "loyalty for everyone": pd.Series("loyalty_points", index=new.X.index),
+}
+recipe = pd.Series(
+    np.random.default_rng(SEED).choice([NO_OFFER, *recipes], len(new.y)), index=new.X.index
 )
-flat_test, flat_model = fit_model(flat)
-confounded_test, confounded_model = fit_model(confounded)
-
-grades["same reaction (conversion)"] = grade(flat_test, flat_model)
-grades["not randomized"] = grade(confounded_test, confounded_model)
-for world in ["same reaction (conversion)", "not randomized"]:
-    print(f"{world}\n{grades[world].round(3).to_string()}\n")
+sends = pd.Series(new.control_name, index=new.X.index)
+for name, offers in recipes.items():
+    sends[recipe == name] = offers[recipe == name]
+kept = new.t == sends
+recipe.value_counts().to_frame("customers").assign(kept=recipe[kept].value_counts())
 ```
 
-    same reaction (conversion)
-                                   estimated  true
-    model's policy                      0.04  0.04
-    everyone gets their top offer       0.04  0.04
-    everyone gets loyalty_points        0.05  0.05
-    best possible                        NaN  0.05
-    
-    not randomized
-                                   estimated  true
-    model's policy                      4.57  2.08
-    everyone gets their top offer       5.90  1.81
-    everyone gets loyalty_points        6.38  0.86
-    best possible                        NaN  2.93
-    
 
 
-When every customer reacts the same way, the same offer, loyalty points, is recommended most
-in every bin, a first sign that there is little to target:
+
+<div>
+<style scoped>
+    .dataframe tbody tr th:only-of-type {
+        vertical-align: middle;
+    }
+
+    .dataframe tbody tr th {
+        vertical-align: top;
+    }
+
+    .dataframe thead th {
+        text-align: right;
+    }
+</style>
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>customers</th>
+      <th>kept</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>model, threshold $5</th>
+      <td>100579</td>
+      <td>25181</td>
+    </tr>
+    <tr>
+      <th>loyalty for everyone</th>
+      <td>99891</td>
+      <td>25244</td>
+    </tr>
+    <tr>
+      <th>model, threshold $0</th>
+      <td>99794</td>
+      <td>25197</td>
+    </tr>
+    <tr>
+      <th>no offer</th>
+      <td>99736</td>
+      <td>24794</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+
+
+### Each recipe against no offer
+
+The difference in mean net revenue, with a 95% interval, next to each recipe's true value:
 
 
 ```python
-flat_tau = flat_model.predict(flat_test.X).to_numpy()
-flat_evaluator = UpliftExploreEvaluator(flat.control_name, *flat.treatment_names, n_bins=10)
-flat_evaluator.plot_binned_treatment_mix(flat_tau)
+no_offer = new.y[kept & (recipe == NO_OFFER)]
+live = {}
+for name, offers in recipes.items():
+    treated = new.y[kept & (recipe == name)]
+    diff = treated.mean() - no_offer.mean()
+    se = np.sqrt(treated.var() / len(treated) + no_offer.var() / len(no_offer))
+    live[name] = {
+        "live test ($)": diff,
+        "95% low": diff - Z_95 * se,
+        "95% high": diff + Z_95 * se,
+        "truth ($)": new.policy_value(offers),
+    }
+live = pd.DataFrame(live).T
+live
+```
+
+
+
+
+<div>
+<style scoped>
+    .dataframe tbody tr th:only-of-type {
+        vertical-align: middle;
+    }
+
+    .dataframe tbody tr th {
+        vertical-align: top;
+    }
+
+    .dataframe thead th {
+        text-align: right;
+    }
+</style>
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>live test ($)</th>
+      <th>95% low</th>
+      <th>95% high</th>
+      <th>truth ($)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>model, threshold $0</th>
+      <td>1.94</td>
+      <td>1.49</td>
+      <td>2.40</td>
+      <td>2.17</td>
+    </tr>
+    <tr>
+      <th>model, threshold $5</th>
+      <td>1.44</td>
+      <td>0.99</td>
+      <td>1.89</td>
+      <td>1.63</td>
+    </tr>
+    <tr>
+      <th>loyalty for everyone</th>
+      <td>0.76</td>
+      <td>0.31</td>
+      <td>1.21</td>
+      <td>0.86</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+
+
+### Actual uplift by bin
+
+`UpliftExploitEvaluator` compares one recipe with no offer within bins of predicted uplift. The
+three plots use the same bins and the same scale. The dashed line marks the threshold: past it the
+recipe sends nothing, so both groups got no offer and the bars should be near zero. A bar there
+that is not shows how large the noise is; with this many bars at 95%, expect a false alarm now and
+then.
+
+
+```python
+def plot_recipe(name: str, threshold: float | None = None) -> plt.Axes:
+    """Plot actual uplift by bin for one recipe against no offer, on a shared y-axis."""
+    in_test = kept & recipe.isin([NO_OFFER, name])
+    recipe_evaluator = UpliftExploitEvaluator(NO_OFFER, name, n_bins=20)
+    show, plt.show = plt.show, lambda *args, **kwargs: None  # the plot shows itself; hold it
+    try:
+        ax = recipe_evaluator.plot_binned_actual_uplift(
+            recipe[in_test],
+            new.y[in_test],
+            new_tau[in_test],
+            rollout_threshold=threshold,
+            title=f"{name} vs no offer",
+        )
+    finally:
+        plt.show = show
+    ax.set_ylim(-4, 18)
+    return ax
+
+
+plot_recipe("model, threshold $0", threshold=0.0);
 ```
 
 
@@ -1134,19 +1315,20 @@ flat_evaluator.plot_binned_treatment_mix(flat_tau)
     
 
 
-The permutation test still passes in that world, because shuffling the labels also wipes out
-the offers' average effect. It shows the model beats chance, not that targeting pays:
+
+```python
+plot_recipe("model, threshold $5", threshold=5.0);
+```
+
+
+    
+![png](synthetic_walkthrough_files/synthetic_walkthrough_49_0.png)
+    
+
 
 
 ```python
-flat_observed, flat_permuted = flat_evaluator.permutation_test(
-    flat_test.t, flat_test.y, flat_tau, n_permutations=200
-)
-flat_permuted = np.array(flat_permuted)
-print(
-    f"Observed {flat_observed:.4f}; highest shuffle {flat_permuted.max():.4f}; "
-    f"{np.sum(flat_permuted >= flat_observed)} of 200 reach it"
-)
+plot_recipe("loyalty for everyone");
 ```
 
 
@@ -1155,26 +1337,144 @@ print(
     
 
 
-    Observed 0.0412; highest shuffle 0.0087; 0 of 200 reach it
+### What the model sent, by bin
+
+No offer past the threshold, and a mix of offers above it:
 
 
-Without randomization, the estimates are far from the truth even though they are computed
-exactly as before: every evaluation in this notebook assumes the arms were assigned at random.
-The model itself is not the problem. Its true value is about the same as in the randomized world,
-because the targeting depended only on features the model sees. It is the evaluation that breaks.
+```python
+exploit_evaluator = UpliftExploitEvaluator(NO_OFFER, "model, threshold $0", n_bins=20)
+exploit_evaluator.plot_binned_deployment_mix(
+    new_tau, rollout_threshold=0.0, title="What the model sent, by bin"
+)
+```
+
+
+    
+![png](synthetic_walkthrough_files/synthetic_walkthrough_52_0.png)
+    
+
+
+### Who got which offer
+
+The average customer in each group the model sent the same offer to. It matches the segments the
+data was built with: customers who often use discounts and have not bought in a while get the
+discount, frequent buyers with small baskets get free shipping, and long-standing members get
+loyalty points.
+
+
+```python
+who = exploit_evaluator.describe_average_customer(
+    new_tau,
+    new.X,
+    covariates=[
+        "discount_affinity",
+        "recency_days",
+        "frequency",
+        "avg_order_value",
+        "tenure_months",
+        "is_member",
+    ],
+    rollout_threshold=0.0,
+)
+who
+```
+
+
+
+
+<div>
+<style scoped>
+    .dataframe tbody tr th:only-of-type {
+        vertical-align: middle;
+    }
+
+    .dataframe tbody tr th {
+        vertical-align: top;
+    }
+
+    .dataframe thead th {
+        text-align: right;
+    }
+</style>
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Control</th>
+      <th>discount</th>
+      <th>free_shipping</th>
+      <th>loyalty_points</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>discount_affinity</th>
+      <td>0.24</td>
+      <td>0.40</td>
+      <td>0.28</td>
+      <td>0.27</td>
+    </tr>
+    <tr>
+      <th>recency_days</th>
+      <td>36.55</td>
+      <td>84.26</td>
+      <td>24.37</td>
+      <td>25.02</td>
+    </tr>
+    <tr>
+      <th>frequency</th>
+      <td>2.63</td>
+      <td>1.71</td>
+      <td>4.65</td>
+      <td>4.74</td>
+    </tr>
+    <tr>
+      <th>avg_order_value</th>
+      <td>56.24</td>
+      <td>67.29</td>
+      <td>51.16</td>
+      <td>65.48</td>
+    </tr>
+    <tr>
+      <th>tenure_months</th>
+      <td>21.97</td>
+      <td>19.56</td>
+      <td>28.82</td>
+      <td>44.42</td>
+    </tr>
+    <tr>
+      <th>is_member</th>
+      <td>0.21</td>
+      <td>0.15</td>
+      <td>0.52</td>
+      <td>0.88</td>
+    </tr>
+    <tr>
+      <th>count</th>
+      <td>129492.00</td>
+      <td>81012.00</td>
+      <td>56276.00</td>
+      <td>133220.00</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+
 
 ## Takeaways
 
-1. **Evaluate on randomized data.** On targeted data the same checks produce confident, wrong
-   numbers.
-2. **Don't contact everyone.** Offers cost money; the policy worth having leaves the customers
-   it cannot help alone.
-3. **Read the treatment mix and the bins.** If one offer wins everywhere there is little to
-   target; bins that lose money show where to stop.
-4. **Report a pre-specified policy, with an interval.** The peak of the gain curve is
+1. **Don't contact everyone.** Offers cost money; the policy worth having leaves the customers it
+   cannot help alone.
+2. **Read the treatment mix and the bins.** A mix that changes across bins is what makes
+   targeting worthwhile; bins that lose money show where to stop.
+3. **Report a pre-specified policy, with an interval.** The peak of the gain curve is
    optimistic.
-5. **Beat the simple rule, not only chance.** A permutation test passes whenever the offers work
-   on average; the real bar is sending everyone the best offer.
+4. **Beat the simple rule, not only chance.** The real bar is sending everyone the best single
+   offer.
+5. **Confirm with a second test.** Fix the threshold before the test, run the policy against no
+   offer, and expect some noise in the bins.
 
 ## Checks
 
@@ -1185,11 +1485,7 @@ this cell fails.
 ```python
 LEFT_ALONE = 0.3  # share of customers best given no offer
 OWN_GROUP = 0.05  # share of customers for whom an offer is the best choice
-SAME_VALUE = 0.1  # relative difference
 
-main = grades["main"]
-same_reaction = grades["same reaction (conversion)"]
-not_randomized = grades["not randomized"]
 model_row, everyone_row, single_row, best_row = range(4)
 
 # Many customers are best left alone, each offer is the best choice for a group of its own,
@@ -1211,16 +1507,16 @@ assert (policy != data.control_name).mean() < 1
 assert coverage < 1
 assert np.sum(permuted >= observed_value) == 0
 
-# Same reaction: the model's policy is worth less than one offer for everyone, one offer is
-# recommended most in every bin, and yet the permutation test still passes.
-assert same_reaction.iloc[model_row]["true"] < same_reaction.iloc[single_row]["true"]
-flat_mix = flat_evaluator.compute_binned_treatment_mix(flat_tau)[list(flat.treatment_names)]
-assert (flat_mix.idxmax(axis=1) == "loyalty_points").all()
-assert np.sum(flat_permuted >= flat_observed) == 0
-
-# Not randomized: the estimate is far from the truth, while the model is as good as before.
-assert not_randomized.iloc[model_row]["estimated"] > 1.5 * not_randomized.iloc[model_row]["true"]
-assert abs(not_randomized.iloc[model_row]["true"] / main.iloc[model_row]["true"] - 1) < SAME_VALUE
+# Second test: each recipe's true value lies inside its interval, the model at $0 is worth
+# most, live and true, and each offer goes to the segment it was built for.
+assert ((live["95% low"] <= live["truth ($)"]) & (live["truth ($)"] <= live["95% high"])).all()
+assert live["truth ($)"].is_monotonic_decreasing
+assert live["live test ($)"].idxmax() == "model, threshold $0"
+assert who.loc["discount_affinity"].idxmax() == "discount"
+assert who.loc["recency_days"].idxmax() == "discount"
+assert who.loc["avg_order_value"].idxmin() == "free_shipping"
+assert who.loc["tenure_months"].idxmax() == "loyalty_points"
+assert who.loc["is_member"].idxmax() == "loyalty_points"
 print("All checks passed.")
 ```
 
