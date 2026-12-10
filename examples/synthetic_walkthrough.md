@@ -504,7 +504,7 @@ def fit_model(dataset: UpliftDataset) -> tuple[UpliftDataset, UpliftRegressorPip
         deterministic=True,
         force_row_wise=True,
     )
-    model.fit(train.X, train.t, train.y)
+    model.fit(X=train.X, t=train.t, y=train.y)
     return test, model
 
 
@@ -1118,8 +1118,8 @@ recipes, and each recipe decides who gets which offer:
 
 - **no offer** for anyone,
 - **model, threshold \$0**: the model's policy from part 2,
-- **model, threshold \$5**: a stricter policy that sends an offer only when the predicted gain is
-  above \$5, about the top quarter of customers,
+- **model, top 20%**: for when offers are capped at one customer in five. Its threshold is the
+  predicted uplift at the 20% mark in the first test, so it treats about the top fifth,
 - **loyalty for everyone**: the best single offer.
 
 The threshold is a business decision, fixed before the test.
@@ -1133,9 +1133,13 @@ are a random quarter of every recipe.
 new = make_uplift_data(2 * N_CUSTOMERS, outcome="continuous", random_state=SEED + 1)
 new_tau = model.predict(new.X)
 NO_OFFER = "no offer"
+top_20_cutoff = evaluator.metric_predicted_uplift_at_coverage(tau, top_fraction=0.2)
+top_60_cutoff = evaluator.metric_predicted_uplift_at_coverage(tau, top_fraction=0.6)
+print(f"Top 20% cutoff: ${top_20_cutoff:.2f}")
+print(f"Top 60% cutoff: ${top_60_cutoff:.2f}")
 recipes = {
     "model, threshold $0": model.policy(new.X, threshold=0.0)["policy"],
-    "model, threshold $5": model.policy(new.X, threshold=5.0)["policy"],
+    "model, top 20%": model.policy(new.X, threshold=top_20_cutoff)["policy"],
     "loyalty for everyone": pd.Series("loyalty_points", index=new.X.index),
 }
 recipe = pd.Series(
@@ -1147,6 +1151,10 @@ for name, offers in recipes.items():
 kept = new.t == sends
 recipe.value_counts().to_frame("customers").assign(kept=recipe[kept].value_counts())
 ```
+
+    Top 20% cutoff: $6.28
+    Top 60% cutoff: $0.62
+
 
 
 
@@ -1175,9 +1183,9 @@ recipe.value_counts().to_frame("customers").assign(kept=recipe[kept].value_count
   </thead>
   <tbody>
     <tr>
-      <th>model, threshold $5</th>
+      <th>model, top 20%</th>
       <td>100579</td>
-      <td>25181</td>
+      <td>25149</td>
     </tr>
     <tr>
       <th>loyalty for everyone</th>
@@ -1258,11 +1266,11 @@ live
       <td>2.17</td>
     </tr>
     <tr>
-      <th>model, threshold $5</th>
-      <td>1.44</td>
-      <td>0.99</td>
-      <td>1.89</td>
-      <td>1.63</td>
+      <th>model, top 20%</th>
+      <td>1.15</td>
+      <td>0.70</td>
+      <td>1.60</td>
+      <td>1.40</td>
     </tr>
     <tr>
       <th>loyalty for everyone</th>
@@ -1290,7 +1298,7 @@ then.
 def plot_recipe(name: str, threshold: float | None = None) -> plt.Axes:
     """Plot actual uplift by bin for one recipe against no offer, on a shared y-axis."""
     in_test = kept & recipe.isin([NO_OFFER, name])
-    recipe_evaluator = UpliftExploitEvaluator(NO_OFFER, name, n_bins=20)
+    recipe_evaluator = UpliftExploitEvaluator(NO_OFFER, name, n_bins=10)
     show, plt.show = plt.show, lambda *args, **kwargs: None  # the plot shows itself; hold it
     try:
         ax = recipe_evaluator.plot_binned_actual_uplift(
@@ -1302,7 +1310,7 @@ def plot_recipe(name: str, threshold: float | None = None) -> plt.Axes:
         )
     finally:
         plt.show = show
-    ax.set_ylim(-4, 18)
+    ax.set_ylim(-4, 12)
     return ax
 
 
@@ -1317,7 +1325,7 @@ plot_recipe("model, threshold $0", threshold=0.0);
 
 
 ```python
-plot_recipe("model, threshold $5", threshold=5.0);
+plot_recipe("model, top 20%", threshold=top_20_cutoff);
 ```
 
 
@@ -1343,7 +1351,7 @@ No offer past the threshold, and a mix of offers above it:
 
 
 ```python
-exploit_evaluator = UpliftExploitEvaluator(NO_OFFER, "model, threshold $0", n_bins=20)
+exploit_evaluator = UpliftExploitEvaluator(NO_OFFER, "model, threshold $0", n_bins=10)
 exploit_evaluator.plot_binned_deployment_mix(
     new_tau, rollout_threshold=0.0, title="What the model sent, by bin"
 )
@@ -1522,3 +1530,8 @@ print("All checks passed.")
 
     All checks passed.
 
+
+
+```python
+
+```
