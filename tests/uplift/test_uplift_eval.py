@@ -6,6 +6,7 @@ from matplotlib.text import Text
 
 from multilift.datasets import make_uplift_data
 from multilift.uplift.eval import (
+    UpliftExploitEvaluator,
     UpliftExploreEvaluator,
     compute_best_uplift,
     compute_binned_uplift,
@@ -825,3 +826,42 @@ class TestInputIndex:
         expected = INDEX_CASES[case](evaluator, t, y, tau, X)
         actual = INDEX_CASES[case](evaluator, *relabelled[:2], tau, relabelled[2])
         _assert_same_result(expected, actual)
+
+
+def _figure_text(fig: plt.Figure) -> str:
+    return " ".join(text.get_text() for text in fig.findobj(Text))
+
+
+class TestRolloutThresholdLabel:
+    """The rollout threshold is shown to two decimals in legends and footnotes."""
+
+    THRESHOLD = 0.6243424415588379
+
+    @pytest.fixture
+    def exploit_data(self):
+        rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+        n = 400
+        recipe = pd.Series(rng.choice(["control", "model"], n))
+        y = pd.Series(rng.normal(10, 2, n))
+        tau = rng.uniform(-1, 2, (n, 2))
+        return recipe, y, tau
+
+    def test_actual_uplift_legend_and_footnote(self, exploit_data):
+        recipe, y, tau = exploit_data
+        evaluator = UpliftExploitEvaluator("control", "model", n_bins=CUSTOM_N_BINS)
+        ax = evaluator.plot_binned_actual_uplift(recipe, y, tau, rollout_threshold=self.THRESHOLD)
+        legend = [text.get_text() for text in ax.get_legend().get_texts()]
+        text = _figure_text(ax.figure)
+        plt.close("all")
+        assert "Rollout threshold (τ ≥ 0.62)" in legend
+        assert "rollout threshold (τ ≥ 0.62);" in text
+        assert "0.624" not in text
+
+    def test_deployment_mix_footnote(self, exploit_data):
+        _, _, tau = exploit_data
+        evaluator = UpliftExploitEvaluator("control", "model", n_bins=CUSTOM_N_BINS)
+        evaluator.plot_binned_deployment_mix(tau, rollout_threshold=self.THRESHOLD)
+        text = _figure_text(plt.gcf())
+        plt.close("all")
+        assert "if > 0.62," in text
+        assert "0.624" not in text
