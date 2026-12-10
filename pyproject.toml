@@ -1,6 +1,6 @@
 [project]
 name = "multilift"
-version = "0.1.0"
+version = "0.1.1"
 description = "Multi-treatment uplift modeling with S-Learners, T-Learners, and Qini evaluation"
 readme = "README.md"
 license = "Apache-2.0"
