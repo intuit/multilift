@@ -504,7 +504,7 @@ def fit_model(dataset: UpliftDataset) -> tuple[UpliftDataset, UpliftRegressorPip
         deterministic=True,
         force_row_wise=True,
     )
-    model.fit(train.X, train.t, train.y)
+    model.fit(X=train.X, t=train.t, y=train.y)
     return test, model
 
 
@@ -1117,9 +1117,10 @@ is a second randomized test that runs the policy itself. New customers are put a
 recipes, and each recipe decides who gets which offer:
 
 - **no offer** for anyone,
-- **model, threshold \$0**: the model's policy from part 2,
-- **model, threshold \$5**: a stricter policy that sends an offer only when the predicted gain is
-  above \$5, about the top quarter of customers,
+- **model, top 60%**: where the gain curve peaks in the first test. Its threshold is the
+  predicted uplift at the 60% mark, so it treats about three customers in five,
+- **model, top 20%**: for when offers are capped at one customer in five. Its threshold is the
+  predicted uplift at the 20% mark in the first test, so it treats about the top fifth,
 - **loyalty for everyone**: the best single offer.
 
 The threshold is a business decision, fixed before the test.
@@ -1133,9 +1134,13 @@ are a random quarter of every recipe.
 new = make_uplift_data(2 * N_CUSTOMERS, outcome="continuous", random_state=SEED + 1)
 new_tau = model.predict(new.X)
 NO_OFFER = "no offer"
+top_20_cutoff = evaluator.metric_predicted_uplift_at_coverage(tau, top_fraction=0.2)
+top_60_cutoff = evaluator.metric_predicted_uplift_at_coverage(tau, top_fraction=0.6)
+print(f"Top 20% cutoff: ${top_20_cutoff:.2f}")
+print(f"Top 60% cutoff: ${top_60_cutoff:.2f}")
 recipes = {
-    "model, threshold $0": model.policy(new.X, threshold=0.0)["policy"],
-    "model, threshold $5": model.policy(new.X, threshold=5.0)["policy"],
+    "model, top 60%": model.policy(new.X, threshold=top_60_cutoff)["policy"],
+    "model, top 20%": model.policy(new.X, threshold=top_20_cutoff)["policy"],
     "loyalty for everyone": pd.Series("loyalty_points", index=new.X.index),
 }
 recipe = pd.Series(
@@ -1147,6 +1152,10 @@ for name, offers in recipes.items():
 kept = new.t == sends
 recipe.value_counts().to_frame("customers").assign(kept=recipe[kept].value_counts())
 ```
+
+    Top 20% cutoff: $6.28
+    Top 60% cutoff: $0.62
+
 
 
 
@@ -1175,9 +1184,9 @@ recipe.value_counts().to_frame("customers").assign(kept=recipe[kept].value_count
   </thead>
   <tbody>
     <tr>
-      <th>model, threshold $5</th>
+      <th>model, top 20%</th>
       <td>100579</td>
-      <td>25181</td>
+      <td>25149</td>
     </tr>
     <tr>
       <th>loyalty for everyone</th>
@@ -1185,9 +1194,9 @@ recipe.value_counts().to_frame("customers").assign(kept=recipe[kept].value_count
       <td>25244</td>
     </tr>
     <tr>
-      <th>model, threshold $0</th>
+      <th>model, top 60%</th>
       <td>99794</td>
-      <td>25197</td>
+      <td>25066</td>
     </tr>
     <tr>
       <th>no offer</th>
@@ -1251,18 +1260,18 @@ live
   </thead>
   <tbody>
     <tr>
-      <th>model, threshold $0</th>
-      <td>1.94</td>
-      <td>1.49</td>
-      <td>2.40</td>
-      <td>2.17</td>
+      <th>model, top 60%</th>
+      <td>1.92</td>
+      <td>1.46</td>
+      <td>2.38</td>
+      <td>2.18</td>
     </tr>
     <tr>
-      <th>model, threshold $5</th>
-      <td>1.44</td>
-      <td>0.99</td>
-      <td>1.89</td>
-      <td>1.63</td>
+      <th>model, top 20%</th>
+      <td>1.15</td>
+      <td>0.70</td>
+      <td>1.60</td>
+      <td>1.40</td>
     </tr>
     <tr>
       <th>loyalty for everyone</th>
@@ -1290,7 +1299,7 @@ then.
 def plot_recipe(name: str, threshold: float | None = None) -> plt.Axes:
     """Plot actual uplift by bin for one recipe against no offer, on a shared y-axis."""
     in_test = kept & recipe.isin([NO_OFFER, name])
-    recipe_evaluator = UpliftExploitEvaluator(NO_OFFER, name, n_bins=20)
+    recipe_evaluator = UpliftExploitEvaluator(NO_OFFER, name, n_bins=10)
     show, plt.show = plt.show, lambda *args, **kwargs: None  # the plot shows itself; hold it
     try:
         ax = recipe_evaluator.plot_binned_actual_uplift(
@@ -1302,11 +1311,11 @@ def plot_recipe(name: str, threshold: float | None = None) -> plt.Axes:
         )
     finally:
         plt.show = show
-    ax.set_ylim(-4, 18)
+    ax.set_ylim(-4, 12)
     return ax
 
 
-plot_recipe("model, threshold $0", threshold=0.0);
+plot_recipe("model, top 60%", threshold=top_60_cutoff);
 ```
 
 
@@ -1317,7 +1326,7 @@ plot_recipe("model, threshold $0", threshold=0.0);
 
 
 ```python
-plot_recipe("model, threshold $5", threshold=5.0);
+plot_recipe("model, top 20%", threshold=top_20_cutoff);
 ```
 
 
@@ -1343,9 +1352,9 @@ No offer past the threshold, and a mix of offers above it:
 
 
 ```python
-exploit_evaluator = UpliftExploitEvaluator(NO_OFFER, "model, threshold $0", n_bins=20)
+exploit_evaluator = UpliftExploitEvaluator(NO_OFFER, "model, top 60%", n_bins=10)
 exploit_evaluator.plot_binned_deployment_mix(
-    new_tau, rollout_threshold=0.0, title="What the model sent, by bin"
+    new_tau, rollout_threshold=top_60_cutoff, title="What the model sent, by bin"
 )
 ```
 
@@ -1375,7 +1384,7 @@ who = exploit_evaluator.describe_average_customer(
         "tenure_months",
         "is_member",
     ],
-    rollout_threshold=0.0,
+    rollout_threshold=top_60_cutoff,
 )
 who
 ```
@@ -1411,51 +1420,51 @@ who
     <tr>
       <th>discount_affinity</th>
       <td>0.24</td>
-      <td>0.40</td>
-      <td>0.28</td>
+      <td>0.41</td>
+      <td>0.29</td>
       <td>0.27</td>
     </tr>
     <tr>
       <th>recency_days</th>
-      <td>36.55</td>
-      <td>84.26</td>
-      <td>24.37</td>
-      <td>25.02</td>
+      <td>38.09</td>
+      <td>86.54</td>
+      <td>22.20</td>
+      <td>24.62</td>
     </tr>
     <tr>
       <th>frequency</th>
-      <td>2.63</td>
-      <td>1.71</td>
-      <td>4.65</td>
-      <td>4.74</td>
+      <td>2.67</td>
+      <td>1.73</td>
+      <td>4.95</td>
+      <td>4.83</td>
     </tr>
     <tr>
       <th>avg_order_value</th>
-      <td>56.24</td>
-      <td>67.29</td>
-      <td>51.16</td>
-      <td>65.48</td>
+      <td>55.35</td>
+      <td>69.28</td>
+      <td>52.72</td>
+      <td>66.05</td>
     </tr>
     <tr>
       <th>tenure_months</th>
-      <td>21.97</td>
-      <td>19.56</td>
-      <td>28.82</td>
-      <td>44.42</td>
+      <td>22.03</td>
+      <td>19.84</td>
+      <td>30.41</td>
+      <td>45.62</td>
     </tr>
     <tr>
       <th>is_member</th>
-      <td>0.21</td>
-      <td>0.15</td>
-      <td>0.52</td>
-      <td>0.88</td>
+      <td>0.23</td>
+      <td>0.17</td>
+      <td>0.59</td>
+      <td>0.90</td>
     </tr>
     <tr>
       <th>count</th>
-      <td>129492.00</td>
-      <td>81012.00</td>
-      <td>56276.00</td>
-      <td>133220.00</td>
+      <td>160746.00</td>
+      <td>70374.00</td>
+      <td>44268.00</td>
+      <td>124612.00</td>
     </tr>
   </tbody>
 </table>
@@ -1507,11 +1516,11 @@ assert (policy != data.control_name).mean() < 1
 assert coverage < 1
 assert np.sum(permuted >= observed_value) == 0
 
-# Second test: each recipe's true value lies inside its interval, the model at $0 is worth
+# Second test: each recipe's true value lies inside its interval, the model at 60% is worth
 # most, live and true, and each offer goes to the segment it was built for.
 assert ((live["95% low"] <= live["truth ($)"]) & (live["truth ($)"] <= live["95% high"])).all()
 assert live["truth ($)"].is_monotonic_decreasing
-assert live["live test ($)"].idxmax() == "model, threshold $0"
+assert live["live test ($)"].idxmax() == "model, top 60%"
 assert who.loc["discount_affinity"].idxmax() == "discount"
 assert who.loc["recency_days"].idxmax() == "discount"
 assert who.loc["avg_order_value"].idxmin() == "free_shipping"
@@ -1522,3 +1531,8 @@ print("All checks passed.")
 
     All checks passed.
 
+
+
+```python
+
+```
