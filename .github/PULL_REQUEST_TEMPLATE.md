@@ -7,4 +7,4 @@
 - [ ] `make lint` and `make test` pass locally
 - [ ] Tests added or updated for the change
 - [ ] Docs / docstrings updated if the public API changed
-- [ ] `CHANGELOG.md` updated under **Unreleased**
+- [ ] Title follows [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`); it becomes the changelog entry

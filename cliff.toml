@@ -1,0 +1,36 @@
+# git-cliff configuration: turns the conventional-commit titles of squash-merged pull
+# requests into a Keep a Changelog section. The release workflow inserts that section into
+# CHANGELOG.md (see .github/scripts/update_changelog.py), so no header or footer here.
+
+[changelog]
+body = """
+{%- for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | split(pat="\n") | first | trim | upper_first }}
+{%- endfor %}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+protect_breaking_commits = true
+filter_commits = false
+tag_pattern = "v[0-9].*"
+sort_commits = "oldest"
+commit_preprocessors = [
+  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/intuit/multilift/pull/${1}))" },
+]
+# First match wins. The HTML comments only fix the section order; the template strips them.
+commit_parsers = [
+  { message = "^docs: update changelog for v", skip = true },
+  { message = "^chore\\(release\\)", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Added" },
+  { message = "^(perf|refactor)", group = "<!-- 1 -->Changed" },
+  { message = "^fix", group = "<!-- 2 -->Fixed" },
+  { message = "^(docs|examples)", group = "<!-- 3 -->Documentation" },
+  { message = "^(chore|ci|test|style|build)", skip = true },
+]

@@ -1,4 +1,4 @@
-.PHONY: clean lint tox test setup docs docs-clean examples
+.PHONY: clean lint tox test setup docs docs-clean examples changelog
 
 clean:
 	@rm -rf build dist .eggs *.egg-info
@@ -34,3 +34,7 @@ docs-clean:
 
 examples:
 	poetry run jupyter nbconvert --to markdown --execute examples/synthetic_walkthrough.ipynb
+
+# Preview the release notes for the pull requests merged since the last tag.
+changelog:
+	pipx run git-cliff==2.14.2 --unreleased --strip all
