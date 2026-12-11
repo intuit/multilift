@@ -2,7 +2,8 @@
 
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
-[Semantic Versioning](https://semver.org/).
+[Semantic Versioning](https://semver.org/). From 0.1.2 on, each release section is generated
+from the titles of the merged pull requests when the release is published.
 
 ## [Unreleased]
 
