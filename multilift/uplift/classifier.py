@@ -59,17 +59,18 @@ class UpliftClassifierPipeline:
 
     Examples
     --------
-    >>> X_train, y_train, t_train = ...  # Your training data
-    >>> X_test, y_test, t_test = ...  # Your test data
-    ...
+    >>> from multilift.datasets import make_uplift_data
+    >>> data = make_uplift_data(4_000, random_state=0)
+    >>> train, test = data.subset(range(2_000)), data.subset(range(2_000, 4_000))
     >>> pipeline = UpliftClassifierPipeline(
     ...     "control",
-    ...     "treatment_A", "treatment_B",
-    ...     n_estimators=100,
-    ...     learning_rate=0.1
-    ... )
-    >>> pipeline.fit(X_train, y_train, t_train)
-    >>> qini_auc, _ = pipeline.evaluate(X_test, y_test, t_test)
+    ...     "discount", "free_shipping", "loyalty_points",
+    ...     n_estimators=50,
+    ...     learning_rate=0.1,
+    ... ).fit(train.X, train.t, train.y)
+    >>> pipeline.predict(test.X).shape
+    (2000, 3)
+    >>> qini_auc, qini_df = pipeline.evaluate(test.X, test.t, test.y)
     """
 
     def __init__(
@@ -702,11 +703,18 @@ class UpliftClassifierPipeline:
 
         Examples
         --------
-        >>> uplift_pl = UpliftClassifierPipeline("control", "treatment")
-        >>> uplift_pl.save('models/uplift_model', version="1.0.0")  # saves as uplift_model.joblib
-        >>> uplift_pl.save(
-        ... 'models/uplift_model.pkl', version="1.0.1", compress=False
-        ... )  # no compression
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> from multilift.datasets import make_uplift_data
+        >>> data = make_uplift_data(2_000, random_state=0)
+        >>> pipeline = UpliftClassifierPipeline(
+        ...     "control", *data.treatment_names, n_estimators=20
+        ... ).fit(data.X, data.t, data.y)
+        >>> with tempfile.TemporaryDirectory() as tmp:
+        ...     pipeline.save(Path(tmp) / "uplift_model", version="1.0.0").name  # adds .joblib
+        ...     pipeline.save(Path(tmp) / "uplift_model.pkl", version="1.0.1", compress=False).name
+        'uplift_model.joblib'
+        'uplift_model.pkl'
         """
         self._check_if_fitted()
         filepath = Path(filepath)
@@ -796,9 +804,20 @@ class UpliftClassifierPipeline:
 
         Examples
         --------
-        >>> X = ...  # Your input data
-        >>> pipeline = UpliftClassifierPipeline.load('models/uplift_model.joblib')
-        >>> predictions = pipeline.predict(X)
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> from multilift.datasets import make_uplift_data
+        >>> data = make_uplift_data(2_000, random_state=0)
+        >>> pipeline = UpliftClassifierPipeline(
+        ...     "control", *data.treatment_names, n_estimators=20
+        ... ).fit(data.X, data.t, data.y)
+        >>> with tempfile.TemporaryDirectory() as tmp:
+        ...     path = pipeline.save(Path(tmp) / "uplift_model", version="1.0.0")
+        ...     loaded = UpliftClassifierPipeline.load(path)
+        >>> loaded.version
+        '1.0.0'
+        >>> loaded.predict(data.X).shape
+        (2000, 3)
         """
         filepath = Path(filepath)
 

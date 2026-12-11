@@ -40,39 +40,39 @@ class SLearnerTuner:
         Name of the control group.
     treatment_names : list[str]
         Names of the treatment groups.
-    scoring : str or callable, optional
-        Scoring metric. If "qini" (default), uses Qini AUC.
-        If callable, should have signature:
+    scoring : {"top_decile", "qini"} or callable, default="top_decile"
+        Scoring metric. "top_decile" scores the observed uplift in the top decile of
+        predicted uplift; "qini" uses Qini AUC. If callable, should have signature:
         `(tau, t, y, control_name, treatment_names) -> float`
     random_seed : int, optional
         Random seed for reproducibility.
 
     Examples
     --------
-    >>> tuner = SLearnerTuner("control", ["treatment_A", "treatment_B"])
-    ...
-    >>> X_train, t_train, y_train = ... # get training data
-    >>> X_val, t_val, y_val = ... # get validation data
-    ...
+    >>> from multilift.datasets import make_uplift_data
+    >>> data = make_uplift_data(4_000, outcome="continuous", random_state=0)
+    >>> train, val = data.subset(range(2_000)), data.subset(range(2_000, 4_000))
+    >>> tuner = SLearnerTuner("control", ["discount", "free_shipping", "loyalty_points"])
     >>> param_grid = {
-    ...     "n_estimators": [100, 200],
-    ...     "max_depth": [4, 6, 8],
+    ...     "n_estimators": [20, 50],
+    ...     "max_depth": [3, 5],
     ...     "learning_rate": [0.05, 0.1],
     ... }
     >>> result = tuner.tune(
-    ...     X_train, t_train, y_train,
-    ...     X_val, t_val, y_val,
+    ...     train.X, train.t, train.y,
+    ...     val.X, val.t, val.y,
     ...     param_grid=param_grid,
-    ...     n_iter=20,
+    ...     n_iter=2,
     ... )
-    >>> print(result.best_params)
+    >>> sorted(result.best_params)
+    ['learning_rate', 'max_depth', 'n_estimators']
     """
 
     def __init__(
         self,
         control_name: str,
         treatment_names: list[str],
-        scoring: Literal["qini"] | ScoringFn = "top_decile",
+        scoring: Literal["qini", "top_decile"] | ScoringFn = "top_decile",
         random_seed: int = DEFAULT_RANDOM_SEED,
     ):
         self.control_name = control_name
@@ -89,7 +89,9 @@ class SLearnerTuner:
         elif callable(scoring):
             self._scorer = scoring
         else:
-            raise ValueError(f"Unknown scoring metric: {scoring}. Use 'qini' or a callable.")
+            raise ValueError(
+                f"Unknown scoring metric: {scoring}. Use 'top_decile', 'qini' or a callable."
+            )
 
     def _evaluate(
         self,

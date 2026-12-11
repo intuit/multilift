@@ -22,52 +22,36 @@ from multilift.uplift.eval.utils import (
 
 class UpliftExploreEvaluator:
     """
-        Evaluates uplift by bin for multi-arm experiments.
+    Evaluates uplift by bin for multi-arm experiments.
 
-        This class provides methods to analyze uplift performance by binning observations
-        based on predicted uplift scores and comparing actual vs predicted uplift across bins.
+    This class provides methods to analyze uplift performance by binning observations
+    based on predicted uplift scores and comparing actual vs predicted uplift across bins.
 
     Parameters
     ----------
-        control_name : str
-            Name/label for the control group
-        *treatment_names : str
-            Names/labels for treatment groups
-        n_bins : int, default=10
-            Number of bins to create for analysis
+    control_name : str
+        Name/label for the control group
+    *treatment_names : str
+        Names/labels for treatment groups
+    n_bins : int, default=10
+        Number of bins to create for analysis
 
-        Usage
-        --------
-        >>> import pandas as pd
-        >>> import numpy as np
-        >>> from multilift.uplift.eval import UpliftExploreEvaluator
-        ...
-        >>> # Create sample data
-        >>> t = pd.Series(['control', 'treatment_A', 'control', 'treatment_B'] * 25)
-        >>> y = pd.Series(np.random.normal(10, 2, 100))
-
-        ... # Predicted uplift for each treatment vs control
-        ... # In a real scenario, this would come from a model
-        ... # tau = model.predict(df)
-    import multilift.uplift.eval.utils    >>> tau = np.random.uniform(-1, 5, (100, 1))
-        ...
-        ... # Initialize evaluator
-        >>> evaluator = UpliftExploreEvaluator("control", 'treatment_A', 'treatment_B')
-        ...
-        ... # Plot results
-        >>> evaluator.plot_binned_actual_uplift(t, y, tau)
-        ...
-        ... # Compute binned uplift
-        >>> results_df = multilift.uplift.eval.utils.compute_binned_uplift(t, y, tau)
-        ...
-        ... # Compute uplift for each observation
-        >>> summary_df = evaluator.compute_uplift(t, y, tau)
-        ...
-        ... # Plot uplift for a specific treatment
-        >>> evaluator.plot_treatment(t, y, tau, treatment_name='treatment_A')
-        ...
-        ... # Get recommended treatment for each observation
-        >>> recommendations = evaluator.get_recommended_treatment(tau)
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from multilift.uplift.eval import UpliftExploreEvaluator
+    >>> rng = np.random.default_rng(0)
+    >>> t = pd.Series(["control", "treatment_A", "control", "treatment_B"] * 25)
+    >>> y = pd.Series(rng.normal(10, 2, 100))
+    >>> # Predicted uplift of each treatment vs control, e.g. from pipeline.predict(X)
+    >>> tau = rng.uniform(-1, 5, (100, 2))
+    >>> evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B")
+    >>> _ = evaluator.plot_binned_actual_uplift(t, y, tau)
+    >>> results_df = evaluator.compute_binned_uplift(t, y, tau)
+    >>> summary_df = evaluator.compute_uplift(t, y, tau)
+    >>> _ = evaluator.plot_treatment(t, y, tau, treatment_name="treatment_A")
+    >>> recommendations = evaluator.get_recommended_treatment(tau)
     """
 
     def __init__(self, control_name: str, *treatment_names: str, n_bins: int = 10):
@@ -132,7 +116,7 @@ class UpliftExploreEvaluator:
             treatment columns.
         treatment_name : str, optional
             Name of specific treatment to plot (for multi-treatment models only).
-            Must match a name in self.treatment_names (e.g., "B: WTP").
+            Must match a name in self.treatment_names (e.g., "discount").
             If None, plots best uplift across all treatments.
         treatment_idx : int, optional
             Index of specific treatment to plot (0-based). Alternative to treatment_name.
@@ -175,7 +159,7 @@ class UpliftExploreEvaluator:
         **Example 1: Single-treatment model**
 
         >>> # Model with only one treatment arm
-        >>> evaluator = UpliftBinEvaluator("Control", "Treatment A")
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A")
         >>> tau = model.predict(test_df)  # shape: (n, 1) or (n, )
         >>> evaluator.plot_predicted_uplift(
         ...     tau=tau,
@@ -186,33 +170,33 @@ class UpliftExploreEvaluator:
         **Example 2: Multi-treatment - best across all treatments (default)**
 
         >>> # Model with multiple treatment arms - show best uplift
-        >>> evaluator = UpliftBinEvaluator("Control", "B: WTP", "C: WTP -5 State")
+        >>> evaluator = UpliftExploreEvaluator("Control", "discount", "free_shipping")
         >>> tau = model.predict(test_df)  # shape: (n, 2)
         >>> evaluator.plot_predicted_uplift(
         ...     tau=tau,
         ...     title="Best Uplift Across All Treatments",
-        ...     subtitle="WTP Model v1.1.0 - Test Set",
+        ...     subtitle="Offer model v1 - test set",
         ...     footnote_extra="Shows max uplift per individual"
         ... )
 
         **Example 3: Multi-treatment - specific treatment by name**
 
-        >>> # Plot predicted uplift for "B: WTP" only
+        >>> # Plot predicted uplift for "discount" only
         >>> evaluator.plot_predicted_uplift(
         ...     tau=tau,
-        ...     treatment_name="B: WTP",
-        ...     title="Recipe B Uplift Curve",
-        ...     subtitle="WTP Model v1.1.0 | Recipe B Only"
+        ...     treatment_name="discount",
+        ...     title="Discount Uplift Curve",
+        ...     subtitle="Offer model v1 | discount only"
         ... )
 
         **Example 4: Multi-treatment - specific treatment by index**
 
-        >>> # Plot predicted uplift for second treatment (Recipe C)
+        >>> # Plot predicted uplift for second treatment (free shipping)
         >>> evaluator.plot_predicted_uplift(
         ...     tau=tau,
-        ...     treatment_idx=1,  # 0-indexed: 0=B, 1=C
-        ...     title="Recipe C Uplift Curve",
-        ...     subtitle="WTP Model v1.1.0 | Recipe C Only"
+        ...     treatment_idx=1,  # 0-indexed: 0=discount, 1=free_shipping
+        ...     title="Free Shipping Uplift Curve",
+        ...     subtitle="Offer model v1 | free shipping only"
         ... )
         """
         if tau.shape[1] != len(self.treatment_names):
@@ -478,13 +462,13 @@ class UpliftExploreEvaluator:
         - Bars are stacked and sum to 1.0 (representing 100% of observations in that bin)
         - Colors correspond to different treatment recommendations
         - Bins are created by ranking individuals by their best predicted uplift
-        - The number of bins is determined by self.n_bins (set when creating UpliftBinEvaluator)
+        - The number of bins is determined by self.n_bins (set when creating UpliftExploreEvaluator)
         - A warning will be issued for single-treatment models
 
         Examples
         --------
         >>> # Create evaluator with 10 bins
-        >>> evaluator = UpliftBinEvaluator("Control", "B: WTP", "C: WTP -5 State", n_bins=10)
+        >>> evaluator = UpliftExploreEvaluator("Control", "discount", "free_shipping", n_bins=10)
         >>>
         >>> # Predict uplift for test set
         >>> tau = model.predict(test_df)  # shape: (n, 2)
@@ -493,7 +477,7 @@ class UpliftExploreEvaluator:
         >>> evaluator.plot_binned_treatment_mix(
         ...     tau=tau,
         ...     title="Treatment Recommendations",
-        ...     subtitle="WTP Model v1.1.0 - Test Set",
+        ...     subtitle="Offer model v1 - test set",
         ...     footnote_extra="Model recommends treatment based on highest predicted uplift"
         ... )
         """
@@ -1211,7 +1195,7 @@ class UpliftExploreEvaluator:
 
         Examples
         --------
-        >>> evaluator = UpliftBinEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
         >>> # Default: 95% confidence intervals
         >>> evaluator.plot_binned_actual_uplift(
         ...     t=test_df["treatment"],
@@ -1499,7 +1483,7 @@ class UpliftExploreEvaluator:
 
         Examples
         --------
-        >>> evaluator = UpliftBinEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
         >>> # Get per-person gains (default)
         >>> cg_table = evaluator.compute_cumulative_gain_table(
         ...     t=test_df["treatment"],
@@ -2150,7 +2134,7 @@ class UpliftExploreEvaluator:
 
         Examples
         --------
-        >>> evaluator = UpliftBinEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
         >>> # Plot specific treatment by name
         >>> evaluator.plot_treatment(
         ...     t=test_df["treatment"],
@@ -2291,7 +2275,7 @@ class UpliftExploreEvaluator:
         >>> evaluator.plot_uplift_distribution(
         ...     tau=predicted_tau,
         ...     title="Predicted Uplift Distributions",
-        ...     subtitle="Test Set - Model v1.1.0"
+        ...     subtitle="Offer model v1 - test set"
         ... )
         >>>
         >>> # Plot specific treatment only
@@ -2525,7 +2509,7 @@ class UpliftExploreEvaluator:
 
         Examples
         --------
-        >>> evaluator = UpliftBinEvaluator("Control", ["Treatment A", "Treatment B"], n_bins=10)
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
         >>>
         >>> # Example 1: Per-person maximum value
         >>> max_val, optimal_cov = evaluator.metric_max_business_value(
@@ -2698,7 +2682,7 @@ class UpliftExploreEvaluator:
 
         Examples
         --------
-        >>> evaluator = UpliftBinEvaluator("Control", ["Treatment A", "Treatment B"], n_bins=10)
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A", "Treatment B", n_bins=10)
         >>>
         >>> # Example 1: Simple ATE (single treatment or analyzing one treatment)
         >>> ate = evaluator.metric_ate_optimal_policy(
@@ -2935,7 +2919,7 @@ class UpliftExploreEvaluator:
 
         Examples
         --------
-        >>> evaluator = UpliftBinEvaluator("Control", ["Treatment A", "Treatment B"], n_bins=20)
+        >>> evaluator = UpliftExploreEvaluator("Control", "Treatment A", "Treatment B", n_bins=20)
         >>>
         >>> # Example 1: Average value at 10% coverage (default)
         >>> value = evaluator.metric_avg_value_at_coverage(
