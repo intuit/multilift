@@ -1,6 +1,6 @@
 # multilift
 
-![Python versions](https://img.shields.io/badge/python-3.11_|_3.12_|_3.13_|_3.14-blue?logo=python)
+![Python versions](https://img.shields.io/badge/python-3.11_|_3.12_|_3.13_|_3.14_|_3.15-blue?logo=python)
 [![CI](https://github.com/intuit/multilift/actions/workflows/ci.yml/badge.svg)](https://github.com/intuit/multilift/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](./LICENSE)
 

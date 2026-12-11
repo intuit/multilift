@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -63,6 +65,27 @@ def test_set_categorical_dtype_3():
 
     # Check if the correct categorical columns are returned
     assert set(cat_features) == {"col1", "col2", "col3"}
+
+
+def test_set_categorical_dtype_string_columns():
+    # pandas >= 3 infers "str" for string data; explicit "string" exists on pandas 2 and 3
+    df = pd.DataFrame(
+        {
+            "obj": pd.Series(["a", "b", None, "a"], dtype=object),
+            "inferred": ["x", "y", "z", "x"],
+            "string": pd.Series(["p", "q", "p", "q"], dtype="string"),
+            "num": [1, 2, 3, 4],
+        }
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result_df, cat_features = set_categorical_dtype(df)
+
+    for col in ("obj", "inferred", "string"):
+        assert result_df[col].dtype.name == "category"
+    assert result_df["num"].dtype.name != "category"
+    assert set(cat_features) == {"obj", "inferred", "string"}
 
 
 class TestOneHotPreprocessor:
