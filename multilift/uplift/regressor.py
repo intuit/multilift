@@ -30,8 +30,9 @@ class UpliftRegressorPipeline:
     A complete pipeline for uplift modeling with preprocessing and evaluation.
 
     This class combines uplift model training, preprocessing, and evaluation
-    into a single pipeline. It uses S-Learner with LightGBM as the base learner
-    and provides methods for policy recommendations and Qini curve evaluation.
+    into a single pipeline. It uses S-Learner or T-Learner with LightGBM
+    regressor as the base learner and provides methods for policy
+    recommendations and Qini curve evaluation.
 
     Parameters
     ----------
@@ -45,25 +46,31 @@ class UpliftRegressorPipeline:
         Columns to drop during preprocessing.
     random_seed : int, default=42
         Random seed for reproducibility.
+    model_type : str, default="S"
+        Type of meta-learner to use ("S" for S-Learner, "T" for T-Learner).
+    preprocessor : OneHotPreprocessor, optional
+        Pre-fitted preprocessor to use. If None, a new one will be created.
     lbm_verbosity : int, default=-1
         Verbosity level for LightGBM.
     **model_params : Any
         Additional parameters to pass to the LightGBM regressor.
-        If model_type is "T", then control_learner and treatment_learner are also passed.
+        If model_type is "T", then control_learner_params and
+        treatment_learner_params can also be passed.
 
     Examples
     --------
-    >>> X_train, y_train, t_train = ...  # Your training data
-    >>> X_test, y_test, t_test = ...  # Your test data
-    ...
+    >>> from multilift.datasets import make_uplift_data
+    >>> data = make_uplift_data(4_000, outcome="continuous", random_state=0)
+    >>> train, test = data.subset(range(2_000)), data.subset(range(2_000, 4_000))
     >>> pipeline = UpliftRegressorPipeline(
     ...     "control",
-    ...     "treatment_A", "treatment_B",
-    ...     n_estimators=100,
-    ...     learning_rate=0.1
-    ... )
-    >>> pipeline.fit(X_train, y_train, t_train)
-    >>> qini_auc, _ = pipeline.evaluate(X_test, y_test, t_test)
+    ...     "discount", "free_shipping", "loyalty_points",
+    ...     n_estimators=50,
+    ...     learning_rate=0.1,
+    ... ).fit(train.X, train.t, train.y)
+    >>> pipeline.predict(test.X).shape
+    (2000, 3)
+    >>> qini_auc, qini_df = pipeline.evaluate(test.X, test.t, test.y)
     """
 
     def __init__(
@@ -696,11 +703,18 @@ class UpliftRegressorPipeline:
 
         Examples
         --------
-        >>> uplift_pl = UpliftRegressorPipeline("control", "treatment")
-        >>> uplift_pl.save('models/uplift_model', version="1.0.0")  # saves as uplift_model.joblib
-        >>> uplift_pl.save(
-        ... 'models/uplift_model.pkl', version="1.0.1", compress=False
-        ... )  # no compression
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> from multilift.datasets import make_uplift_data
+        >>> data = make_uplift_data(2_000, outcome="continuous", random_state=0)
+        >>> pipeline = UpliftRegressorPipeline(
+        ...     "control", *data.treatment_names, n_estimators=20
+        ... ).fit(data.X, data.t, data.y)
+        >>> with tempfile.TemporaryDirectory() as tmp:
+        ...     pipeline.save(Path(tmp) / "uplift_model", version="1.0.0").name  # adds .joblib
+        ...     pipeline.save(Path(tmp) / "uplift_model.pkl", version="1.0.1", compress=False).name
+        'uplift_model.joblib'
+        'uplift_model.pkl'
         """
         self._check_if_fitted()
         filepath = Path(filepath)
@@ -790,9 +804,20 @@ class UpliftRegressorPipeline:
 
         Examples
         --------
-        >>> X = ...  # Your input data
-        >>> pipeline = UpliftRegressorPipeline.load('models/uplift_model.joblib')
-        >>> predictions = pipeline.predict(X)
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> from multilift.datasets import make_uplift_data
+        >>> data = make_uplift_data(2_000, outcome="continuous", random_state=0)
+        >>> pipeline = UpliftRegressorPipeline(
+        ...     "control", *data.treatment_names, n_estimators=20
+        ... ).fit(data.X, data.t, data.y)
+        >>> with tempfile.TemporaryDirectory() as tmp:
+        ...     path = pipeline.save(Path(tmp) / "uplift_model", version="1.0.0")
+        ...     loaded = UpliftRegressorPipeline.load(path)
+        >>> loaded.version
+        '1.0.0'
+        >>> loaded.predict(data.X).shape
+        (2000, 3)
         """
         filepath = Path(filepath)
 

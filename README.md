@@ -43,6 +43,7 @@ for a different kind of customer, and returns the true uplift alongside the obse
 
 ```python
 from multilift.datasets import make_uplift_data
+from multilift.uplift import UpliftClassifierPipeline
 
 data = make_uplift_data(40_000, random_state=0)
 data.X, data.t, data.y   # features, assigned arm, conversion (0/1)
@@ -50,7 +51,10 @@ data.tau                 # true uplift of each offer, per customer
 data.ate                 # true average effect of each offer
 
 train, test = data.subset(range(20_000)), data.subset(range(20_000, 40_000))
-# ... fit a pipeline on train.X, train.t, train.y, then score its policy against the truth
+pipeline = UpliftClassifierPipeline("control", *data.treatment_names)
+pipeline.fit(train.X, train.t, train.y)
+
+# Score the model's policy against the truth
 test.policy_value(pipeline.policy(test.X)["policy"])  # true gain per customer
 test.policy_value(test.optimal_treatment())           # best achievable gain
 ```
@@ -67,33 +71,37 @@ reading a second test in which the model picks the offers.
 ### Continuous outcomes
 
 ```python
+from multilift.datasets import make_uplift_data
 from multilift.uplift import UpliftRegressorPipeline
 
 # X: feature DataFrame
-# t: treatment assignment per row, e.g. "control" / "treatment_A" / "treatment_B"
-# y: continuous outcome
+# t: arm of each row, e.g. "control" / "discount" / "free_shipping" / "loyalty_points"
+# y: continuous outcome, here the seller's net revenue per customer
+revenue = make_uplift_data(40_000, outcome="continuous", random_state=0)
+rev_train, rev_test = revenue.subset(range(20_000)), revenue.subset(range(20_000, 40_000))
 
 pipeline = UpliftRegressorPipeline(
-    "control",       # control group name (first positional arg)
-    "treatment_A",   # one or more treatment group names
-    "treatment_B",
-    model_type="S",  # "S" for S-Learner, "T" for T-Learner
+    "control",          # control group name (first positional arg)
+    "discount",         # one or more treatment group names
+    "free_shipping",
+    "loyalty_points",
+    model_type="S",     # "S" for S-Learner, "T" for T-Learner
     n_estimators=100,
     learning_rate=0.1,
 )
-pipeline.fit(X_train, t_train, y_train)
+pipeline.fit(rev_train.X, rev_train.t, rev_train.y)
 
 # Per-unit uplift for every treatment
-predictions = pipeline.predict(X_test)
+predictions = pipeline.predict(rev_test.X)
 
 # Recommended treatment per unit
-policy_df = pipeline.policy(X_test)
+policy_df = pipeline.policy(rev_test.X)
 
 # Qini AUC and the underlying curve
-qini_auc, qini_df = pipeline.evaluate(X_test, t_test, y_test)
+qini_auc, qini_df = pipeline.evaluate(rev_test.X, rev_test.t, rev_test.y)
 
-pipeline.plot(X_test, t_test, y_test, name="Qini Curve")
-pipeline.plot_uplift_bins(X_test, t_test, y_test, n_bins=10)
+pipeline.plot(rev_test.X, rev_test.t, rev_test.y, name="Qini Curve")
+pipeline.plot_uplift_bins(rev_test.X, rev_test.t, rev_test.y, n_bins=10)
 
 pipeline.save("model.joblib", version="1.0.0")
 loaded = UpliftRegressorPipeline.load("model.joblib")
@@ -101,32 +109,34 @@ loaded = UpliftRegressorPipeline.load("model.joblib")
 
 ### Binary outcomes
 
-`UpliftClassifierPipeline` has the same interface; `y` must be binary (0/1).
+`UpliftClassifierPipeline` has the same interface; `y` must be binary (0/1), like the
+conversion outcome in `train` and `test` from the first example.
 
 ```python
 from multilift.uplift import UpliftClassifierPipeline
 
 pipeline = UpliftClassifierPipeline(
     "control",
-    "treatment_A",
-    "treatment_B",
-    model_type="S",
+    "discount",
+    "free_shipping",
+    "loyalty_points",
+    model_type="T",   # one model per arm instead of the default S-Learner
     n_estimators=100,
 )
-pipeline.fit(X_train, t_train, y_train)
-policy_df = pipeline.policy(X_test)
-qini_auc, qini_df = pipeline.evaluate(X_test, t_test, y_test)
+pipeline.fit(train.X, train.t, train.y)
+policy_df = pipeline.policy(test.X)
+qini_auc, qini_df = pipeline.evaluate(test.X, test.t, test.y)
 ```
 
-### Thresholded single-treatment policy
+### Thresholded policy over some treatments
 
-To evaluate one treatment against control and only act above a minimum uplift:
+To consider only some of the treatments and act only above a minimum uplift:
 
 ```python
-policy_df = pipeline.policy_single(
-    X_test,
-    treatment_idx=0,   # which treatment to evaluate
-    threshold=0.05,    # minimum uplift required to treat
+policy_df = pipeline.policy_subset(
+    test.X,
+    treatment_indices=[0],   # which treatments to consider, by position
+    threshold=0.05,          # minimum uplift required to treat
 )
 ```
 
@@ -135,18 +145,21 @@ policy_df = pipeline.policy_single(
 ```python
 from multilift.uplift import TLearnerTuner
 
-tuner = TLearnerTuner(
-    "control",
-    "treatment_A",
-    "treatment_B",
+# Hold out part of the training rows to score each candidate on
+fit_part, val_part = train.subset(range(15_000)), train.subset(range(15_000, 20_000))
+
+tuner = TLearnerTuner("control", ["discount", "free_shipping", "loyalty_points"])
+results = tuner.tune(
+    fit_part.X, fit_part.t, fit_part.y,
+    val_part.X, val_part.t, val_part.y,
     param_grid={
         "n_estimators": [50, 100, 200],
         "max_depth": [3, 5, 7],
         "learning_rate": [0.05, 0.1],
     },
+    n_iter=4,
 )
-results = tuner.tune(X_train, t_train, y_train, X_val, t_val, y_val)
-best_pipeline = tuner.fit_best(X_train, t_train, y_train)
+best_pipeline = tuner.fit_best(train.X, train.t, train.y)
 ```
 
 `SLearnerTuner` is the equivalent for S-Learner models.
