@@ -14,7 +14,7 @@ def set_categorical_dtype(
     df: PandasDF, category_map: dict | None = None
 ) -> tuple[PandasDF, list[str]]:
     """
-    Set categorical data type for object columns.
+    Set categorical data type for object and string columns.
 
     Parameters
     ----------
@@ -28,7 +28,8 @@ def set_categorical_dtype(
         - list of categorical features including
         converted object columns and existing category columns
     """
-    obj_cols = df.select_dtypes(include="object").columns
+    # "string" also matches the default str dtype of pandas >= 3
+    obj_cols = df.select_dtypes(include=["object", "string"]).columns
     category_map = category_map or {}
     for c in obj_cols:
         df[c] = pd.Categorical(df[c], categories=category_map.get(c))
