@@ -18,15 +18,19 @@ def set_categorical_dtype(
 
     Parameters
     ----------
-    df: The PandasDF
-    category_map: mapping of category columns to their existing categories
+    df : PandasDF
+        The DataFrame. Its object and string columns are converted in place.
+    category_map : dict, optional
+        Mapping of column name to the categories to use for that column. Columns not listed
+        use the categories found in the data.
 
     Returns
     -------
-    tuple:
-        - The DataFrame
-        - list of categorical features including
-        converted object columns and existing category columns
+    PandasDF
+        The DataFrame.
+    list[str]
+        The categorical columns: the converted object and string columns and any existing
+        category columns.
     """
     # "string" also matches the default str dtype of pandas >= 3
     obj_cols = df.select_dtypes(include=["object", "string"]).columns
@@ -42,12 +46,15 @@ def drop_na_columns(df: PandasDF) -> PandasDF:
     """
     Remove columns from a Pandas DataFrame if they contain more NaN values than non-NaN values.
 
-    Args:
-        df (pd.DataFrame): The input DataFrame.
+    Parameters
+    ----------
+    df : PandasDF
+        The input DataFrame.
 
     Returns
     -------
-        pd.DataFrame: The DataFrame with specified columns removed.
+    PandasDF
+        The DataFrame without the columns that are more than half missing.
     """
     columns_to_drop = df.columns[df.isnull().sum() > len(df) / 2]
     return df.drop(columns=columns_to_drop)

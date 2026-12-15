@@ -60,8 +60,9 @@ pandas-stubs = "^2.2.3"
 
 [tool.poetry.group.docs.dependencies]
 sphinx = ">=7.0,<8"
-sphinx-rtd-theme = "^3.0.2"
 sphinx-autodoc-typehints = ">=1.25,<2"
+furo = ">=2024.8.6"
+myst-nb = "^1.1"
 
 [tool.poetry.group.examples]
 optional = true

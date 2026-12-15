@@ -85,8 +85,20 @@ make test
 
 ## Documentation
 
-Public API changes need a matching entry in `docs/api/uplift.rst`. Build and check the
-docs locally with `make docs`.
+The documentation is a Sphinx site in `docs/`, published to GitHub Pages from `main`:
+
+- `docs/guide/` holds the user guide, written in
+  [MyST Markdown](https://myst-parser.readthedocs.io/). Update the relevant page when you
+  change how something is used.
+- `docs/api/` holds the API reference. Public API changes need a matching entry there.
+- `docs/examples/` links to the notebooks in `examples/`, rendered from their saved outputs.
+
+Every ```` ```python ```` block in `README.md` and in the Markdown pages of `docs/` runs as a test
+(`tests/test_docs_examples.py`), so `make test` fails when an example breaks or calls something
+deprecated. The blocks on a page run in order and share one namespace; keep their data small so
+they stay fast. Use another language tag, such as `text`, for code that should not run.
+
+Build the docs locally with `make docs`; CI builds them with warnings treated as errors.
 
 ## Releasing (maintainers)
 

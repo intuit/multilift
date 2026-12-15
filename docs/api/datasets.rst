@@ -1,5 +1,7 @@
-Datasets Module
-===============
+Datasets
+========
+
+.. module:: multilift.datasets
 
 Synthetic data with known treatment effects, for learning the library, testing models,
 and checking evaluation metrics against the truth.

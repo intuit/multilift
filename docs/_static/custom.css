@@ -1,0 +1,4 @@
+/* Let wide notebook outputs, such as DataFrames, scroll instead of overflowing the page. */
+.cell_output {
+  overflow-x: auto;
+}

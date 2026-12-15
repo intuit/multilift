@@ -23,7 +23,15 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx.ext.intersphinx",
     "sphinx_autodoc_typehints",
+    "myst_nb",
 ]
+
+# -- MyST and notebooks --------------------------------------------------------
+# Guide pages are MyST Markdown. Notebooks are rendered from their saved outputs and never
+# executed during the build; CI runs the example notebook in its own job.
+nb_execution_mode = "off"
+myst_enable_extensions = ["colon_fence", "dollarmath"]
+myst_heading_anchors = 3
 
 # Napoleon settings for numpy-style docstrings
 napoleon_google_docstring = False
@@ -60,15 +68,17 @@ intersphinx_timeout = 30
 suppress_warnings = ["intersphinx.external"]
 
 # Templates and static files
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
+exclude_patterns = ["_build", "jupyter_execute", "Thumbs.db", ".DS_Store"]
 
 # -- Options for HTML output -------------------------------------------------
-html_theme = "sphinx_rtd_theme"
+html_theme = "furo"
+html_title = f"multilift {release}"
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 html_theme_options = {
-    "navigation_depth": 4,
-    "collapse_navigation": False,
-    "sticky_navigation": True,
+    "source_repository": "https://github.com/intuit/multilift/",
+    "source_branch": "main",
+    "source_directory": "docs/",
 }
 
 # -- Options for autodoc-typehints -------------------------------------------
