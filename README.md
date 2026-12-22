@@ -78,7 +78,8 @@ interface.
 
 Contributions are welcome. See
 [CONTRIBUTING.md](https://github.com/intuit/multilift/blob/main/CONTRIBUTING.md) for the
-development setup and guidelines.
+development setup and guidelines, and the
+[roadmap](https://github.com/intuit/multilift/blob/main/ROADMAP.md) for planned work.
 
 ## License
 
