@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "multilift"
+abstract: "Multi-treatment uplift modeling with S-Learners, T-Learners, and Qini evaluation"
+authors:
+  - given-names: "Avik"
+    family-names: "Basu"
+  - given-names: "Beata"
+    family-names: "Luczywek"
+repository-code: "https://github.com/intuit/multilift"
+url: "https://github.com/intuit/multilift"
+license: "Apache-2.0"
+version: "0.1.1"
+keywords:
+  - uplift-modeling
+  - causal-inference
+  - machine-learning
+  - qini
+  - meta-learners
