@@ -32,6 +32,14 @@ pipeline.policy(test.X)["policy"].value_counts()
 New here? Start with {doc}`installation` and the {doc}`quickstart`, then read the
 {doc}`user guide <guide/index>`.
 
+<details class="talk">
+<summary>Watch the PyData Global 2026 talk</summary>
+<div class="talk-video">
+<iframe src="https://www.youtube-nocookie.com/embed/vpVRWkcVLLk" title="Evaluating uplift models with multilift, PyData Global 2026" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+</div>
+<p><a href="https://github.com/intuit/multilift/blob/main/talks/multilift.pdf">Slides (PDF)</a></p>
+</details>
+
 ```{toctree}
 :hidden:
 :caption: Getting started
