@@ -74,6 +74,16 @@ interface.
   fit and evaluate a model, then grade the evaluation against the truth
 - [API reference](https://intuit.github.io/multilift/api/index.html)
 
+## Talk
+
+*Evaluating uplift models with multilift*, PyData Global 2026
+([slides](https://github.com/intuit/multilift/blob/main/talks/multilift.pdf))
+
+<a href="https://www.youtube.com/watch?v=vpVRWkcVLLk">
+  <img src="https://img.youtube.com/vi/vpVRWkcVLLk/maxresdefault.jpg"
+       alt="Evaluating uplift models with multilift, PyData Global 2026" width="560">
+</a>
+
 ## Contributing
 
 Contributions are welcome. See
