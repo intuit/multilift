@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use multilift in your work, please cite it as below."
+type: software
+title: "multilift: Multi-treatment uplift modeling in Python"
+abstract: >-
+  multilift provides S-Learner and T-Learner meta-learners for continuous and binary
+  outcomes, Qini-based evaluation, and hyperparameter tuning for uplift modeling with
+  multiple simultaneous treatments, built on scikit-learn and LightGBM.
+authors:
+  - family-names: Basu
+    given-names: Avik
+    orcid: "https://orcid.org/0009-0002-4489-378X"
+  - family-names: Luczywek
+    given-names: Beata
+license: Apache-2.0
+repository-code: "https://github.com/intuit/multilift"
+url: "https://intuit.github.io/multilift/"
+keywords:
+  - uplift modeling
+  - causal inference
+  - machine learning
+  - qini
+  - meta-learners
