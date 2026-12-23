@@ -10,8 +10,10 @@ authors:
   - family-names: Basu
     given-names: Avik
     orcid: "https://orcid.org/0009-0002-4489-378X"
+    affiliation: Intuit
   - family-names: Luczywek
     given-names: Beata
+    affiliation: Intuit
 license: Apache-2.0
 repository-code: "https://github.com/intuit/multilift"
 url: "https://intuit.github.io/multilift/"
