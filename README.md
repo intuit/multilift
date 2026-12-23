@@ -73,6 +73,9 @@ interface.
 - [Walkthrough notebook](https://intuit.github.io/multilift/examples/synthetic_walkthrough.html):
   fit and evaluate a model, then grade the evaluation against the truth
 - [API reference](https://intuit.github.io/multilift/api/index.html)
+- [Evaluating uplift models with multilift](https://www.youtube.com/watch?v=vpVRWkcVLLk),
+  PyData Global 2026 talk
+  ([slides](https://github.com/intuit/multilift/blob/main/talks/multilift.pdf))
 
 ## Contributing
 
