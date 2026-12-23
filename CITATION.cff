@@ -5,7 +5,7 @@ title: "multilift: Multi-treatment uplift modeling in Python"
 abstract: >-
   multilift provides S-Learner and T-Learner meta-learners for continuous and binary
   outcomes, Qini-based evaluation, and hyperparameter tuning for uplift modeling with
-  multiple simultaneous treatments, built on scikit-learn and LightGBM.
+  multiple simultaneous treatments.
 authors:
   - family-names: Basu
     given-names: Avik
