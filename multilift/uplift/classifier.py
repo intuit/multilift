@@ -8,12 +8,13 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from matplotlib import pyplot as plt
+from sklearn.base import BaseEstimator, clone
 
 from multilift.constants import DEFAULT_RANDOM_SEED
 from multilift.exceptions import ModelNotFittedError
 from multilift.preproc import OneHotPreprocessor
 from multilift.typing import NDArray, PandasDF, Series
-from multilift.uplift._utils import _apply_threshold
+from multilift.uplift._utils import _apply_threshold, _validate_learners
 from multilift.uplift.eval import (
     UpliftExploreEvaluator,
     compute_best_uplift,
@@ -52,6 +53,16 @@ class UpliftClassifierPipeline:
         Pre-fitted preprocessor to use. If None, a new one will be created.
     lbm_verbosity : int, default=-1
         Verbosity level for LightGBM.
+    learner : BaseEstimator, optional
+        Scikit-learn classifier to use instead of LightGBM. It is cloned for every model,
+        so the instance you pass is never fitted. ``random_seed`` and ``lbm_verbosity``
+        do not apply to it. Custom classifiers must implement ``predict_proba``.
+    control_learner : BaseEstimator, optional
+        T-learner only. Classifier for the control model.
+    treatment_learners : BaseEstimator or dict[str, BaseEstimator], optional
+        T-learner only. One classifier for every treatment model, or a dict keyed by
+        treatment name. Models without a learner of their own use ``learner``, or
+        LightGBM if that is not given.
     **model_params : Any
         Additional parameters to pass to the LightGBM classifier.
         If model_type is "T", then control_learner_params and
@@ -83,6 +94,9 @@ class UpliftClassifierPipeline:
         model_type: str = "S",
         preprocessor: OneHotPreprocessor | None = None,
         lbm_verbosity: int = -1,
+        learner: BaseEstimator | None = None,
+        control_learner: BaseEstimator | None = None,
+        treatment_learners: dict[str, BaseEstimator] | BaseEstimator | None = None,
         **model_params: Any,
     ):
         self._control_name = control_name
@@ -108,6 +122,19 @@ class UpliftClassifierPipeline:
             _logger.warning(
                 "Random seed is set in model_params. Using random_seed=%s instead.", random_seed
             )
+
+        _validate_learners(
+            learner,
+            control_learner,
+            treatment_learners,
+            treatment_names=self._treatment_names,
+            model_type=model_type,
+            model_params=self._model_params,
+            classifier=True,
+        )
+        self._learner = learner
+        self._control_learner = control_learner
+        self._treatment_learners = treatment_learners
 
     def __repr__(self):
         """Return a string representation of the object."""
@@ -217,7 +244,25 @@ class UpliftClassifierPipeline:
         """Check if params is per-treatment (dict-of-dicts) vs shared (flat)."""
         return bool(params) and all(isinstance(v, dict) for v in params.values())
 
+    def _init_custom_t_learner(self):
+        learner = self._learner
+        if learner is None:
+            learner = LGBMClassifier(random_state=self._random_seed, verbose=self._lbm_verbosity)
+        self._model = TLearnerClassifier(
+            control_name=self._control_name,
+            learner=learner,
+            control_learner=self._control_learner,
+            treatment_learners=self._treatment_learners,
+        )
+
     def _init_t_learner(self):
+        if any(
+            custom is not None
+            for custom in (self._learner, self._control_learner, self._treatment_learners)
+        ):
+            self._init_custom_t_learner()
+            return
+
         control_learner_params = self._model_params.get("control_learner_params", {})
         treatment_learner_params = self._model_params.get("treatment_learner_params", {})
 
@@ -282,9 +327,14 @@ class UpliftClassifierPipeline:
         x_encoded = self.preprocess(X, training=True)
 
         if self._model_type == "S":
-            learner = LGBMClassifier(
-                random_state=self._random_seed, verbose=self._lbm_verbosity, **self._model_params
-            )
+            if self._learner is not None:
+                learner = clone(self._learner)
+            else:
+                learner = LGBMClassifier(
+                    random_state=self._random_seed,
+                    verbose=self._lbm_verbosity,
+                    **self._model_params,
+                )
             _logger.info("Initializing S-Learner Classifier with params: %s", self._model_params)
             self._model = SLearnerClassifier(learner=learner, control_name=self._control_name)
         elif self._model_type == "T":
@@ -735,6 +785,9 @@ class UpliftClassifierPipeline:
             "keep_cols": self._keep_cols,
             "drop_cols": self._drop_cols,
             "model_params": self._model_params,
+            "learner": self._learner,
+            "control_learner": self._control_learner,
+            "treatment_learners": self._treatment_learners,
             "model_type": self._model_type,
             "random_seed": self._random_seed,
             # Fitted objects
@@ -842,6 +895,9 @@ class UpliftClassifierPipeline:
             drop_cols=state.get("drop_cols"),
             random_seed=state.get("random_seed", DEFAULT_RANDOM_SEED),
             model_type=state.get("model_type", "S"),
+            learner=state.get("learner"),
+            control_learner=state.get("control_learner"),
+            treatment_learners=state.get("treatment_learners"),
             **state.get("model_params", {}),
         )
         uplift_pl.preprocessor = state["preprocessor"]

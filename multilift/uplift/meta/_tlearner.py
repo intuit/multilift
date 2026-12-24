@@ -21,6 +21,25 @@ def _to_numpy(*arrays: pd.DataFrame | pd.Series | NDArray | None) -> tuple[NDArr
     return tuple(a.to_numpy() if isinstance(a, pd.DataFrame | pd.Series) else a for a in arrays)
 
 
+def _tree_shap_values(model: BaseEstimator, X: NDArray) -> NDArray:
+    """SHAP values of one fitted tree model, for the positive class of a classifier."""
+    try:
+        explainer = shap.TreeExplainer(model)
+    except Exception as e:
+        raise TypeError(
+            f"SHAP values need a tree-based learner that shap.TreeExplainer supports; "
+            f"{type(model).__name__} is not one."
+        ) from e
+
+    values = explainer.shap_values(X)
+    # Some classifiers return one array per class, as a list or along a third axis.
+    if isinstance(values, list):
+        return values[1]
+    if values.ndim > X.ndim:
+        return values[:, :, 1]
+    return values
+
+
 class TLearnerRegressor:
     """
     T-Learner for uplift regression with per-treatment learner support.
@@ -126,7 +145,8 @@ class TLearnerRegressor:
 
     def _resolve_control_learner(self) -> BaseEstimator:
         """Return a fresh (unfitted) control learner."""
-        template = self._control_learner or self._learner
+        # Not `or`: ensembles define __len__, which fails before they are fitted.
+        template = self._learner if self._control_learner is None else self._control_learner
         return clone(template)
 
     def _resolve_treatment_learner(self, group: str) -> BaseEstimator:
@@ -141,7 +161,9 @@ class TLearnerRegressor:
                 "Provide it in `treatment_learners` or set a default `learner`."
             )
 
-        template = self._treatment_learners or self._learner
+        template = self._treatment_learners
+        if template is None:
+            template = self._learner
         return clone(template)
 
     # ------------------------------------------------------------------
@@ -244,11 +266,11 @@ class TLearnerRegressor:
 
         (X,) = _to_numpy(X)
 
-        shap_c = shap.TreeExplainer(self.model_c).shap_values(X)
+        shap_c = _tree_shap_values(self.model_c, X)
 
         shap_dict: dict[str, NDArray] = {}
         for group in self._t_groups:
-            shap_t = shap.TreeExplainer(self.models_t[group]).shap_values(X)
+            shap_t = _tree_shap_values(self.models_t[group], X)
             shap_dict[group] = shap_t - shap_c
 
         return shap_dict

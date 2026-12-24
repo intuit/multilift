@@ -1,7 +1,7 @@
 # Learners and parameters
 
-A pipeline fits LightGBM models inside an S- or T-learner (see {doc}`concepts`). This page
-shows how to choose between them and how to set LightGBM's parameters.
+A pipeline fits LightGBM models, by default, inside an S- or T-learner (see {doc}`concepts`).
+This page shows how to choose between them, set LightGBM's parameters and use other base models.
 
 ```python
 from multilift.datasets import make_uplift_data
@@ -115,8 +115,41 @@ assert uplift.abs().to_numpy().max() <= 1
 
 ## Other base models
 
-To use something other than LightGBM, use the meta-learners in {mod}`multilift.uplift.meta`
-directly. They accept any scikit-learn-style estimator and numeric arrays, so you prepare the
-features yourself; there is an example at the end of {doc}`concepts`. The pipeline's policy,
-evaluation and SHAP methods are then not available, but the functions and evaluators in
-{mod}`multilift.uplift.eval` work on any predicted uplift.
+Pass a scikit-learn estimator as `learner` to use it instead of LightGBM. The pipeline clones
+it for every model, and policy, evaluation and save/load work as before.
+
+```python
+from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.linear_model import Ridge
+
+ridge = UpliftRegressorPipeline(
+    "control", *data.treatment_names, model_type="T", learner=Ridge()
+)
+ridge.fit(train.X, train.t, train.y)
+
+mixed = UpliftRegressorPipeline(
+    "control",
+    *data.treatment_names,
+    model_type="T",
+    control_learner=HistGradientBoostingRegressor(max_iter=50),
+    treatment_learners=Ridge(),
+)
+mixed.fit(train.X, train.t, train.y)
+```
+
+- {class}`~multilift.uplift.UpliftClassifierPipeline` needs classifiers with `predict_proba`.
+- `control_learner` and `treatment_learners` need `model_type="T"`. A dict for
+  `treatment_learners` is keyed by treatment name.
+- LightGBM keyword arguments cannot be combined with custom learners: set parameters,
+  including `random_state`, on the estimators.
+- The estimator must accept the preprocessed features. Unlike LightGBM, many estimators do
+  not accept missing values.
+- A linear model in an S-learner has no interaction between the treatment indicator and the
+  features, so it predicts the same uplift for every row. Use a T-learner with linear models.
+- `shap` needs tree models that `shap.TreeExplainer` supports, and raises `TypeError`
+  otherwise.
+- {class}`~multilift.uplift.SLearnerTuner` and {class}`~multilift.uplift.TLearnerTuner` search
+  LightGBM parameters only.
+
+For your own preprocessing, use the meta-learners in {mod}`multilift.uplift.meta` directly;
+there is an example at the end of {doc}`concepts`.

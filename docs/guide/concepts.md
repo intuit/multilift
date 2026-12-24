@@ -47,7 +47,7 @@ see its effect.
 ## Meta-learners
 
 A meta-learner builds an uplift model out of ordinary prediction models. `multilift` uses
-LightGBM for these and provides two meta-learners, chosen with `model_type`.
+LightGBM for these by default and provides two meta-learners, chosen with `model_type`.
 
 ### S-learner (`model_type="S"`, the default)
 
@@ -80,8 +80,8 @@ continuous outcomes and {class}`~multilift.uplift.UpliftClassifierPipeline` for 
 A pipeline wraps a meta-learner with preprocessing, policy, evaluation, SHAP and save/load.
 
 The meta-learners themselves are in {mod}`multilift.uplift.meta`. Use them directly when you
-want another base model than LightGBM or your own preprocessing; they take numeric arrays and
-any scikit-learn-style estimator.
+want your own preprocessing; they take numeric arrays and any scikit-learn-style estimator.
+Pipelines also accept scikit-learn estimators in place of LightGBM (see {doc}`learners`).
 
 ```python
 from sklearn.linear_model import LinearRegression

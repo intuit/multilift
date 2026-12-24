@@ -12,7 +12,7 @@ from sklearn.base import BaseEstimator
 
 from multilift.exceptions import ModelNotFittedError
 from multilift.typing import NDArray, PandasDF
-from multilift.uplift.meta._tlearner import _to_numpy
+from multilift.uplift.meta._tlearner import _to_numpy, _tree_shap_values
 
 _logger = logging.getLogger(__name__)
 
@@ -170,13 +170,12 @@ class SLearnerRegressor:
         shap_dict: dict[str, NDArray] = {}
         for group in self.t_groups:
             model = self.models[group]
-            explainer = shap.TreeExplainer(model)
 
             X_treat = np.hstack((np.ones((X.shape[0], 1)), X))
-            shap_t = explainer.shap_values(X_treat)
+            shap_t = _tree_shap_values(model, X_treat)
 
             X_control = np.hstack((np.zeros((X.shape[0], 1)), X))
-            shap_c = explainer.shap_values(X_control)
+            shap_c = _tree_shap_values(model, X_control)
 
             # Drop column 0 (treatment indicator), keep only feature columns
             shap_dict[group] = shap_t[:, 1:] - shap_c[:, 1:]
