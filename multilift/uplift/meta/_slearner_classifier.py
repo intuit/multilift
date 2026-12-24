@@ -12,7 +12,7 @@ from sklearn.base import BaseEstimator
 
 from multilift.exceptions import ModelNotFittedError
 from multilift.typing import NDArray, PandasDF
-from multilift.uplift.meta._tlearner import _to_numpy
+from multilift.uplift.meta._tlearner import _to_numpy, _validate_sample_weight
 
 _logger = logging.getLogger(__name__)
 
@@ -51,7 +51,13 @@ class SLearnerClassifier:
     # Core API
     # ------------------------------------------------------------------
 
-    def fit(self, X: NDArray, treatment: NDArray, target: NDArray) -> "SLearnerClassifier":
+    def fit(
+        self,
+        X: NDArray,
+        treatment: NDArray,
+        target: NDArray,
+        sample_weight: NDArray | None = None,
+    ) -> "SLearnerClassifier":
         """
         Fit one model per treatment group on ``[w, X]``.
 
@@ -63,12 +69,16 @@ class SLearnerClassifier:
             Treatment assignment vector.
         target : NDArray of shape (n_samples,)
             Binary outcome vector.
+        sample_weight : NDArray of shape (n_samples,), optional
+            Per-observation weights passed to each base learner. Must be
+            non-negative and have one entry per sample.
 
         Returns
         -------
         self
         """
-        X, treatment, target = _to_numpy(X, treatment, target)
+        X, treatment, target, sample_weight = _to_numpy(X, treatment, target, sample_weight)
+        sample_weight = _validate_sample_weight(sample_weight, X.shape[0])
 
         self.t_groups = np.sort(np.unique(treatment[treatment != self.control_name]))
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
@@ -84,7 +94,10 @@ class SLearnerClassifier:
             X_new = np.hstack((w.reshape((-1, 1)), X_filt))
 
             model = deepcopy(self._learner)
-            model.fit(X_new, y_filt)
+            if sample_weight is not None:
+                model.fit(X_new, y_filt, sample_weight=sample_weight[mask])
+            else:
+                model.fit(X_new, y_filt)
             self.models[group] = model
 
             _logger.info("Fitted S-learner classifier '%s' on %d observations.", group, mask.sum())

@@ -11,7 +11,7 @@ from sklearn.base import BaseEstimator, clone
 
 from multilift.exceptions import ModelNotFittedError
 from multilift.typing import NDArray, PandasDF
-from multilift.uplift.meta._tlearner import _to_numpy
+from multilift.uplift.meta._tlearner import _to_numpy, _validate_sample_weight
 
 _logger = logging.getLogger(__name__)
 
@@ -111,7 +111,13 @@ class TLearnerClassifier:
     # Core API
     # ------------------------------------------------------------------
 
-    def fit(self, X: NDArray, treatment: NDArray, target: NDArray) -> "TLearnerClassifier":
+    def fit(
+        self,
+        X: NDArray,
+        treatment: NDArray,
+        target: NDArray,
+        sample_weight: NDArray | None = None,
+    ) -> "TLearnerClassifier":
         """
         Fit one control model and one treatment model per group.
 
@@ -123,12 +129,16 @@ class TLearnerClassifier:
             Treatment assignment vector.
         target : NDArray of shape (n_samples,)
             Binary outcome vector.
+        sample_weight : NDArray of shape (n_samples,), optional
+            Per-observation weights passed to each base learner. Must be
+            non-negative and have one entry per sample.
 
         Returns
         -------
         self
         """
-        X, treatment, target = _to_numpy(X, treatment, target)
+        X, treatment, target, sample_weight = _to_numpy(X, treatment, target, sample_weight)
+        sample_weight = _validate_sample_weight(sample_weight, X.shape[0])
 
         self._t_groups = np.sort(np.unique(treatment[treatment != self.control_name]))
         self._classes = {group: i for i, group in enumerate(self._t_groups)}
@@ -136,7 +146,12 @@ class TLearnerClassifier:
         # Single control model trained on all control observations
         control_mask = treatment == self.control_name
         self.model_c = self._resolve_control_learner()
-        self.model_c.fit(X[control_mask], target[control_mask])
+        if sample_weight is not None:
+            self.model_c.fit(
+                X[control_mask], target[control_mask], sample_weight=sample_weight[control_mask]
+            )
+        else:
+            self.model_c.fit(X[control_mask], target[control_mask])
         _logger.info("Fitted control classifier on %d observations.", control_mask.sum())
 
         # One treatment model per group
@@ -144,7 +159,14 @@ class TLearnerClassifier:
         for group in self._t_groups:
             treatment_mask = treatment == group
             self.models_t[group] = self._resolve_treatment_learner(group)
-            self.models_t[group].fit(X[treatment_mask], target[treatment_mask])
+            if sample_weight is not None:
+                self.models_t[group].fit(
+                    X[treatment_mask],
+                    target[treatment_mask],
+                    sample_weight=sample_weight[treatment_mask],
+                )
+            else:
+                self.models_t[group].fit(X[treatment_mask], target[treatment_mask])
             _logger.info(
                 "Fitted treatment classifier '%s' on %d observations.",
                 group,

@@ -21,6 +21,22 @@ def _to_numpy(*arrays: pd.DataFrame | pd.Series | NDArray | None) -> tuple[NDArr
     return tuple(a.to_numpy() if isinstance(a, pd.DataFrame | pd.Series) else a for a in arrays)
 
 
+def _validate_sample_weight(sample_weight: NDArray | None, n_samples: int) -> NDArray | None:
+    """Validate sample weights and return them as a 1-D float array."""
+    if sample_weight is None:
+        return None
+    weights = np.asarray(sample_weight, dtype=float)
+    if weights.ndim != 1 or weights.shape[0] != n_samples:
+        raise ValueError(
+            f"sample_weight must be 1-D with length {n_samples}, got shape {weights.shape}."
+        )
+    if not np.all(np.isfinite(weights)):
+        raise ValueError("sample_weight must contain only finite values.")
+    if np.any(weights < 0):
+        raise ValueError("sample_weight must be non-negative.")
+    return weights
+
+
 class TLearnerRegressor:
     """
     T-Learner for uplift regression with per-treatment learner support.
@@ -148,7 +164,13 @@ class TLearnerRegressor:
     # Core API
     # ------------------------------------------------------------------
 
-    def fit(self, X: NDArray, treatment: NDArray, target: NDArray) -> "TLearnerRegressor":
+    def fit(
+        self,
+        X: NDArray,
+        treatment: NDArray,
+        target: NDArray,
+        sample_weight: NDArray | None = None,
+    ) -> "TLearnerRegressor":
         """
         Fit one control model and one treatment model per group.
 
@@ -160,12 +182,16 @@ class TLearnerRegressor:
             Treatment assignment vector.
         target : NDArray of shape (n_samples,)
             Outcome vector.
+        sample_weight : NDArray of shape (n_samples,), optional
+            Per-observation weights passed to each base learner. Must be
+            non-negative and have one entry per sample.
 
         Returns
         -------
         self
         """
-        X, treatment, target = _to_numpy(X, treatment, target)
+        X, treatment, target, sample_weight = _to_numpy(X, treatment, target, sample_weight)
+        sample_weight = _validate_sample_weight(sample_weight, X.shape[0])
 
         self._t_groups = np.sort(np.unique(treatment[treatment != self.control_name]))
         self._classes = {group: i for i, group in enumerate(self._t_groups)}
@@ -173,7 +199,12 @@ class TLearnerRegressor:
         # Single control model trained on all control observations
         control_mask = treatment == self.control_name
         self.model_c = self._resolve_control_learner()
-        self.model_c.fit(X[control_mask], target[control_mask])
+        if sample_weight is not None:
+            self.model_c.fit(
+                X[control_mask], target[control_mask], sample_weight=sample_weight[control_mask]
+            )
+        else:
+            self.model_c.fit(X[control_mask], target[control_mask])
         _logger.info("Fitted control model on %d observations.", control_mask.sum())
 
         # One treatment model per group
@@ -181,7 +212,14 @@ class TLearnerRegressor:
         for group in self._t_groups:
             treatment_mask = treatment == group
             self.models_t[group] = self._resolve_treatment_learner(group)
-            self.models_t[group].fit(X[treatment_mask], target[treatment_mask])
+            if sample_weight is not None:
+                self.models_t[group].fit(
+                    X[treatment_mask],
+                    target[treatment_mask],
+                    sample_weight=sample_weight[treatment_mask],
+                )
+            else:
+                self.models_t[group].fit(X[treatment_mask], target[treatment_mask])
             _logger.info(
                 "Fitted treatment model '%s' on %d observations.",
                 group,

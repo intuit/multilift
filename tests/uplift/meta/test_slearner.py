@@ -1,9 +1,11 @@
 """Tests for SLearnerRegressor."""
 
 import numpy as np
+import pandas as pd
 import pytest
 from lightgbm import LGBMRegressor
 from matplotlib import pyplot as plt
+from sklearn.linear_model import LinearRegression
 
 from multilift.exceptions import ModelNotFittedError
 from multilift.uplift.meta import SLearnerRegressor
@@ -217,3 +219,47 @@ class TestShap:
         assert save_dir.exists()
         assert (save_dir / "shap_T1.png").exists()
         assert (save_dir / "shap_T2.png").exists()
+
+
+class TestFitSampleWeight:
+    """Tests for sample_weight support in SLearnerRegressor.fit."""
+
+    def test_fit_with_sample_weight_matches_replicated_rows(self, sample_data):
+        """Weighted fit matches fitting on rows repeated by integer weights."""
+        X, treatment, y = sample_data
+        weights = np.random.default_rng(0).integers(1, 4, size=X.shape[0])
+
+        weighted = SLearnerRegressor(control_name="control", learner=LinearRegression())
+        weighted.fit(X, treatment, y, sample_weight=weights)
+
+        repeated = SLearnerRegressor(control_name="control", learner=LinearRegression())
+        repeated.fit(
+            np.repeat(X, weights, axis=0),
+            np.repeat(treatment, weights),
+            np.repeat(y, weights),
+        )
+
+        assert np.allclose(weighted.predict(X), repeated.predict(X))
+
+    def test_fit_with_pandas_sample_weight(self, sample_data):
+        """sample_weight accepts a pandas Series."""
+        X, treatment, y = sample_data
+        weights = pd.Series(np.ones(X.shape[0]))
+        model = SLearnerRegressor(control_name="control", learner=_make_lgbm())
+        model.fit(X, treatment, y, sample_weight=weights)
+        assert model.is_fitted
+
+    @pytest.mark.parametrize(
+        ("sample_weight", "match"),
+        [
+            (np.ones(10), "length"),
+            (np.full(150, -1.0), "non-negative"),
+            (np.ones((150, 1)), "1-D"),
+        ],
+    )
+    def test_fit_invalid_sample_weight_raises(self, sample_data, sample_weight, match):
+        """Invalid sample_weight raises ValueError."""
+        X, treatment, y = sample_data
+        model = SLearnerRegressor(control_name="control", learner=_make_lgbm())
+        with pytest.raises(ValueError, match=match):
+            model.fit(X, treatment, y, sample_weight=sample_weight)

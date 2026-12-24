@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
+from sklearn.linear_model import LogisticRegression
 
 from multilift.exceptions import ModelNotFittedError
 from multilift.preproc import OneHotPreprocessor
@@ -1705,3 +1706,82 @@ class TestTLearnerClassifierCoverageBranches:
         shap_dict = {"T1": np.zeros((X.shape[0], X.shape[1]))}
         model.plot_shap_values(X, shap_dict=shap_dict, show=True)
         assert len(show_called) == 1
+
+
+class TestSampleWeight:
+    """Tests for sample_weight support in classifier meta-learners and pipelines."""
+
+    @pytest.fixture
+    def clf_data(self):
+        rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+        n = 300
+        X = rng.normal(size=(n, 3))
+        t = rng.choice(["control", "T1", "T2"], n)
+        base = 1 / (1 + np.exp(-X[:, 0]))
+        effect = np.where(t == "T1", 0.15, np.where(t == "T2", 0.1, 0.0))
+        y = (rng.random(n) < np.clip(base + effect, 0, 1)).astype(int)
+        return X, t, y
+
+    @pytest.mark.parametrize("model_cls", [SLearnerClassifier, TLearnerClassifier])
+    def test_meta_fit_with_sample_weight_matches_replicated_rows(self, model_cls, clf_data):
+        """Weighted fit matches fitting on rows repeated by integer weights."""
+        X, t, y = clf_data
+        weights = np.random.default_rng(0).integers(1, 4, size=X.shape[0])
+        kwargs = {"control_name": "control", "learner": LogisticRegression(max_iter=1000)}
+
+        weighted = model_cls(**kwargs).fit(X, t, y, sample_weight=weights)
+        repeated = model_cls(**kwargs).fit(
+            np.repeat(X, weights, axis=0),
+            np.repeat(t, weights),
+            np.repeat(y, weights),
+        )
+
+        assert np.allclose(weighted.predict(X), repeated.predict(X), atol=1e-6)
+
+    @pytest.mark.parametrize("model_cls", [SLearnerClassifier, TLearnerClassifier])
+    def test_meta_fit_invalid_sample_weight_raises(self, model_cls, clf_data):
+        """Invalid sample_weight raises ValueError."""
+        X, t, y = clf_data
+        model = model_cls(control_name="control", learner=LogisticRegression(max_iter=1000))
+        for sample_weight, match in (
+            (np.ones(10), "length"),
+            (np.full(len(y), -1.0), "non-negative"),
+            (np.ones((len(y), 1)), "1-D"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                model.fit(X, t, y, sample_weight=sample_weight)
+
+    def test_pipeline_fit_with_sample_weight_s_and_t(self, sample_data):
+        """sample_weight reaches the meta-learner and changes the fit."""
+        X, t, y = sample_data
+        weights = pd.Series(np.where(X["feature1"] > 0, 50.0, 1.0), index=X.index)
+        for model_type in ("S", "T"):
+            base = UpliftClassifierPipeline(
+                "control",
+                "treatment_A",
+                "treatment_B",
+                model_type=model_type,
+                random_seed=DEFAULT_RANDOM_SEED,
+                n_estimators=10,
+            ).fit(X, t, y)
+            weighted = UpliftClassifierPipeline(
+                "control",
+                "treatment_A",
+                "treatment_B",
+                model_type=model_type,
+                random_seed=DEFAULT_RANDOM_SEED,
+                n_estimators=10,
+            ).fit(X, t, y, sample_weight=weights)
+
+            base_pred = base.predict(X).to_numpy()
+            weighted_pred = weighted.predict(X).to_numpy()
+            assert weighted_pred.shape == (X.shape[0], 2)
+            assert np.isfinite(weighted_pred).all()
+            assert not np.allclose(base_pred, weighted_pred)
+
+    def test_pipeline_fit_invalid_sample_weight_raises(self, sample_data):
+        """Invalid sample_weight raises ValueError from the pipeline."""
+        X, t, y = sample_data
+        pipeline = UpliftClassifierPipeline("control", "treatment_A", "treatment_B")
+        with pytest.raises(ValueError, match="length"):
+            pipeline.fit(X, t, y, sample_weight=np.ones(10))

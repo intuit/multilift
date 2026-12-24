@@ -262,7 +262,13 @@ class UpliftRegressorPipeline:
                 treatment_learners=treatment_learner,
             )
 
-    def fit(self, X: PandasDF, t: Series, y: Series) -> "UpliftRegressorPipeline":
+    def fit(
+        self,
+        X: PandasDF,
+        t: Series,
+        y: Series,
+        sample_weight: Series | NDArray | None = None,
+    ) -> "UpliftRegressorPipeline":
         """
         Fit the model.
 
@@ -271,6 +277,7 @@ class UpliftRegressorPipeline:
         X: The input DataFrame
         t: The treatment Series
         y: The target Series
+        sample_weight: Per-observation weights passed to the base learners
 
         Returns
         -------
@@ -292,7 +299,7 @@ class UpliftRegressorPipeline:
         else:
             raise ValueError(f"Invalid model type: {self._model_type}")
 
-        self._model.fit(x_encoded, t, y)
+        self._model.fit(x_encoded, t, y, sample_weight=sample_weight)
         return self
 
     def predict(

@@ -1290,3 +1290,58 @@ class TestTLearnerRegressorCoverageBranches:
         shap_dict = {"T1": np.zeros((X.shape[0], X.shape[1]))}
         model.plot_shap_values(X, shap_dict=shap_dict, show=True)
         assert len(show_called) == 1
+
+
+class TestPipelineSampleWeight:
+    """Tests for sample_weight forwarding in UpliftRegressorPipeline.fit."""
+
+    def test_fit_with_sample_weight_s_and_t(self, sample_data):
+        """sample_weight reaches the meta-learner and changes the fit."""
+        X, t, y = sample_data
+        weights = np.where(X["feature1"] > 0, 50.0, 1.0)
+        for model_type in ("S", "T"):
+            base = UpliftRegressorPipeline(
+                "control",
+                "treatment_A",
+                "treatment_B",
+                model_type=model_type,
+                random_seed=DEFAULT_RANDOM_SEED,
+                n_estimators=10,
+            ).fit(X, t, y)
+            weighted = UpliftRegressorPipeline(
+                "control",
+                "treatment_A",
+                "treatment_B",
+                model_type=model_type,
+                random_seed=DEFAULT_RANDOM_SEED,
+                n_estimators=10,
+            ).fit(X, t, y, sample_weight=weights)
+
+            base_pred = base.predict(X).to_numpy()
+            weighted_pred = weighted.predict(X).to_numpy()
+            assert weighted_pred.shape == (X.shape[0], 2)
+            assert np.isfinite(weighted_pred).all()
+            assert not np.allclose(base_pred, weighted_pred)
+
+    def test_fit_with_pandas_sample_weight(self, sample_data):
+        """sample_weight accepts a pandas Series."""
+        X, t, y = sample_data
+        weights = pd.Series(np.ones(X.shape[0]), index=X.index)
+        pipeline = UpliftRegressorPipeline(
+            "control", "treatment_A", "treatment_B", random_seed=DEFAULT_RANDOM_SEED
+        ).fit(X, t, y, sample_weight=weights)
+        assert pipeline.predict(X).shape == (X.shape[0], 2)
+
+    @pytest.mark.parametrize(
+        ("sample_weight", "match"),
+        [
+            (np.ones(10), "length"),
+            (np.full(100, -1.0), "non-negative"),
+        ],
+    )
+    def test_fit_invalid_sample_weight_raises(self, sample_data, sample_weight, match):
+        """Invalid sample_weight raises ValueError."""
+        X, t, y = sample_data
+        pipeline = UpliftRegressorPipeline("control", "treatment_A", "treatment_B")
+        with pytest.raises(ValueError, match=match):
+            pipeline.fit(X, t, y, sample_weight=sample_weight)
