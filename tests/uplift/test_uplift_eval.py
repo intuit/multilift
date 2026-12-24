@@ -24,6 +24,8 @@ N_FEATURES = 5
 DEFAULT_RANDOM_SEED = 42
 EXPECTED_ROWS_AFTER_DROP = 3
 EXPECTED_ROWS_NO_DROP = 2
+EXPECTED_CALIBRATION_ROWS = 4
+EXPECTED_VALID_CALIBRATION_ROWS = 4
 HIGH_CORR_THRESHOLD = 0.99
 # Ground-truth checks: 95% intervals over simulated experiments. Coverage is held to 80%,
 # well under the nominal 95% to allow for sampling error over N_TRUTH_RUNS runs, but far
@@ -373,6 +375,14 @@ class TestPlotShowSave:
         plt.close("all")
         assert out.exists()
 
+    def test_plot_calibration_save(self, multi_arm, evaluator, tmp_path):
+        """plot_calibration respects save/path parameters."""
+        t, y, tau, _, _ = multi_arm
+        out = tmp_path / "calibration.png"
+        evaluator.plot_calibration(t, y, tau, show=False, save=True, path=str(out))
+        plt.close("all")
+        assert out.exists()
+
 
 class TestTauValidation:
     """Tests for the tau shape validation guard."""
@@ -557,6 +567,152 @@ class TestAnalyzeDisagreements:
         result = evaluator.analyze_disagreements(tau, tau2, X, covariates=["age", "revenue"])
         assert isinstance(result, dict)
         assert "agreement_rate" in result
+
+
+class TestCalibration:
+    """Tests for the per-treatment calibration check."""
+
+    def test_compute_calibration_known_values(self):
+        """Predicted and observed uplift per bin match hand-computed values."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", n_bins=2)
+        t = pd.Series(["control", "treatment_A"] * 4)
+        y = pd.Series([10.0, 14.0, 10.0, 16.0, 20.0, 22.0, 20.0, 24.0])
+        tau = np.array([4.0, 3.0, 2.0, 1.0, 0.5, 0.4, 0.3, 0.2]).reshape(-1, 1)
+
+        result = evaluator.compute_calibration(t, y, tau)
+
+        assert list(result.columns) == [
+            "bin",
+            "treatment",
+            "count",
+            "n_control",
+            "n_treatment",
+            "mean_pred_uplift",
+            "mean_actual_uplift",
+            "calibration_error",
+        ]
+        assert result["bin"].tolist() == [1, 2]
+        assert result["treatment"].tolist() == ["treatment_A", "treatment_A"]
+        assert result["count"].tolist() == [4, 4]
+        assert result["n_control"].tolist() == [2, 2]
+        assert result["n_treatment"].tolist() == [2, 2]
+        np.testing.assert_allclose(result["mean_pred_uplift"], [2.5, 0.35])
+        np.testing.assert_allclose(result["mean_actual_uplift"], [5.0, 3.0])
+        np.testing.assert_allclose(result["calibration_error"], [2.5, 2.65])
+
+    def test_compute_calibration_per_treatment(self):
+        """Each treatment is binned on its own predictions and compared to control."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", "treatment_B", n_bins=2)
+        arms = ["control", "treatment_A", "treatment_B"] * 4
+        t = pd.Series(arms)
+        y = pd.Series([1.0, 11.0, 100.0, 3.0, 15.0, 100.0, 5.0, 19.0, 100.0, 7.0, 23.0, 100.0])
+        tau_a = np.arange(12, 0, -1, dtype=float)
+        tau_b = np.arange(1, 13, dtype=float)
+        tau = np.column_stack([tau_a, tau_b])
+
+        result = evaluator.compute_calibration(t, y, tau)
+
+        assert len(result) == EXPECTED_CALIBRATION_ROWS
+        assert result["treatment"].tolist() == [
+            "treatment_A",
+            "treatment_A",
+            "treatment_B",
+            "treatment_B",
+        ]
+        assert result["bin"].tolist() == [1, 2, 1, 2]
+        assert result["count"].tolist() == [6, 6, 6, 6]
+        assert result["n_control"].tolist() == [2, 2, 2, 2]
+        assert result["n_treatment"].tolist() == [2, 2, 2, 2]
+        np.testing.assert_allclose(result["mean_pred_uplift"], [9.5, 3.5, 9.5, 3.5])
+        np.testing.assert_allclose(result["mean_actual_uplift"], [11.0, 15.0, 94.0, 98.0])
+        np.testing.assert_allclose(result["calibration_error"], [1.5, 11.5, 84.5, 94.5])
+
+    def test_compute_calibration_missing_arm_gives_nan(self):
+        """Bins without both control and treatment keep the row with a NaN observed uplift."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", n_bins=2)
+        t = pd.Series(["control", "control", "treatment_A", "treatment_A"])
+        y = pd.Series([10.0, 10.0, 20.0, 24.0])
+        tau = np.array([4.0, 3.0, 2.0, 1.0]).reshape(-1, 1)
+
+        result = evaluator.compute_calibration(t, y, tau)
+
+        assert result["bin"].tolist() == [1, 2]
+        assert result["n_control"].tolist() == [2, 0]
+        assert result["n_treatment"].tolist() == [0, 2]
+        assert result["mean_actual_uplift"].isna().all()
+        assert result["calibration_error"].isna().all()
+        np.testing.assert_allclose(result["mean_pred_uplift"], [3.5, 1.5])
+
+    def test_compute_calibration_drops_missing_tau(self):
+        """Rows with NaN predictions are dropped, as in the other evaluator methods."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", n_bins=2)
+        t = pd.Series(["control", "treatment_A", "control", "treatment_A", "control"])
+        y = pd.Series([1.0, 2.0, 3.0, 4.0, 5.0])
+        tau = np.array([[4.0], [3.0], [np.nan], [2.0], [1.0]])
+
+        result = evaluator.compute_calibration(t, y, tau)
+
+        assert result["count"].sum() == EXPECTED_VALID_CALIBRATION_ROWS
+
+    def test_compute_calibration_accepts_1d_tau_for_single_treatment(self):
+        """A 1D tau is accepted when the evaluator has one treatment."""
+        evaluator = UpliftExploreEvaluator("control", "treatment_A", n_bins=2)
+        t = pd.Series(["control", "treatment_A"] * 2)
+        y = pd.Series([10.0, 14.0, 10.0, 16.0])
+        tau_1d = np.array([4.0, 3.0, 2.0, 1.0])
+        tau_2d = tau_1d.reshape(-1, 1)
+
+        pd.testing.assert_frame_equal(
+            evaluator.compute_calibration(t, y, tau_1d),
+            evaluator.compute_calibration(t, y, tau_2d),
+        )
+
+    def test_compute_calibration_rejects_wrong_tau_columns(self, evaluator):
+        """A tau with the wrong number of treatment columns raises ValueError."""
+        rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+        t = pd.Series(rng.choice(["control", "treatment_A", "treatment_B"], 50))
+        y = pd.Series(rng.normal(0, 1, 50))
+
+        with pytest.raises(ValueError, match="same number of columns"):
+            evaluator.compute_calibration(t, y, rng.uniform(0, 1, (50, 3)))
+
+        with pytest.raises(ValueError, match="same number of columns"):
+            evaluator.compute_calibration(t, y, np.ones(50))
+
+    def test_compute_calibration_rejects_row_mismatch(self, evaluator):
+        """Mismatched t, y and tau lengths raise ValueError."""
+        t = pd.Series(["control", "treatment_A", "control", "treatment_A"])
+        y = pd.Series([1.0, 2.0, 3.0, 4.0])
+        tau = np.ones((3, 2))
+
+        with pytest.raises(ValueError, match="same number of rows"):
+            evaluator.compute_calibration(t, y, tau)
+
+    def test_plot_calibration(self, multi_arm, evaluator):
+        """Plot shows one scatter series per treatment and a perfect-calibration line."""
+        t, y, tau, _, _ = multi_arm
+
+        ax = evaluator.plot_calibration(t, y, tau, show=False)
+
+        assert isinstance(ax, plt.Axes)
+        assert ax.get_title() == "Uplift Calibration"
+        assert ax.get_xlabel() == "Mean Predicted Uplift"
+        assert ax.get_ylabel() == "Mean Actual Uplift"
+        assert len(ax.collections) == EXPECTED_SUBPLOTS
+        legend = [text.get_text() for text in ax.get_legend().get_texts()]
+        assert "treatment_A" in legend
+        assert "treatment_B" in legend
+        assert "Perfect Calibration" in legend
+        plt.close("all")
+
+    def test_plot_calibration_custom_title(self, multi_arm, evaluator):
+        """plot_calibration accepts a custom title."""
+        t, y, tau, _, _ = multi_arm
+
+        ax = evaluator.plot_calibration(t, y, tau, title="My Calibration", show=False)
+
+        assert ax.get_title() == "My Calibration"
+        plt.close("all")
 
 
 class TestValidateUpliftPredictions:
@@ -756,6 +912,7 @@ INDEX_CASES = {
     "compute_binned_actual_uplift": lambda ev, t, y, tau, X: ev.compute_binned_actual_uplift(
         t, y, tau
     ),
+    "compute_calibration": lambda ev, t, y, tau, X: ev.compute_calibration(t, y, tau),
     "compute_cumulative_gain_table": lambda ev, t, y, tau, X: ev.compute_cumulative_gain_table(
         t, y, tau
     ),

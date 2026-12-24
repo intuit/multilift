@@ -5162,6 +5162,212 @@ class UpliftExploreEvaluator:
 
         return {"agreement_rate": agreement_rate, "results": results_df}
 
+    def compute_calibration(  # noqa: PLR0915
+        self, t: Series, y: Series, tau: NDArray
+    ) -> pd.DataFrame:
+        """Compare mean predicted and observed uplift by bin for every treatment.
+
+        For each treatment, individuals are ranked by their predicted uplift for that
+        treatment and split into ``n_bins`` bins (bin 1 holds the highest predictions).
+        In each bin, the mean predicted uplift is compared with the observed uplift:
+        the mean outcome of individuals assigned to the treatment minus the mean outcome
+        of control individuals in the same bin.
+
+        Parameters
+        ----------
+        t : Series
+            Treatment assignment series (values should match ``control_name`` and
+            ``treatment_names``).
+        y : Series
+            Outcome series (e.g., revenue, conversion).
+        tau : NDArray, shape (n_samples, n_treatments)
+            Predicted uplift (CATE) for each treatment vs control. A 1D array is
+            accepted when the evaluator has a single treatment.
+
+        Returns
+        -------
+        pd.DataFrame
+            One row per bin and treatment, with columns ``bin``, ``treatment``,
+            ``count`` (individuals in the bin), ``n_control``, ``n_treatment``,
+            ``mean_pred_uplift``, ``mean_actual_uplift`` and ``calibration_error``
+            (actual minus predicted). ``mean_actual_uplift`` and ``calibration_error``
+            are NaN when a bin has no control or treatment observations.
+
+        Raises
+        ------
+        ValueError
+            If ``tau`` has the wrong number of columns for the evaluator's treatments,
+            or if ``t``, ``y`` and ``tau`` do not have the same number of rows.
+
+        Notes
+        -----
+        Each treatment is binned on its own predictions, so bin boundaries can differ
+        between treatments. Rows with a missing prediction (NaN) are dropped, matching
+        the other evaluator methods.
+        """
+        t_series = pd.Series(t).reset_index(drop=True)
+        y_series = pd.Series(y).reset_index(drop=True)
+        if isinstance(tau, pd.DataFrame):
+            tau_arr = tau.to_numpy(dtype=np.float64)
+        else:
+            tau_arr = np.asarray(tau, dtype=np.float64)
+        if tau_arr.ndim == 1:
+            if len(self.treatment_names) != 1:
+                raise ValueError("tau must have the same number of columns as treatment_names")
+            tau_arr = tau_arr.reshape(-1, 1)
+        if tau_arr.ndim != 2 or tau_arr.shape[1] != len(self.treatment_names):  # noqa: PLR2004
+            raise ValueError("tau must have the same number of columns as treatment_names")
+        if not (len(t_series) == len(y_series) == tau_arr.shape[0]):
+            raise ValueError("t, y, and tau must have the same number of rows")
+
+        t_series, y_series, tau_arr = self._drop_missing_tau(t_series, y_series, tau_arr)
+        t_arr = t_series.to_numpy()
+        y_arr = y_series.to_numpy()
+
+        columns = [
+            "bin",
+            "treatment",
+            "count",
+            "n_control",
+            "n_treatment",
+            "mean_pred_uplift",
+            "mean_actual_uplift",
+            "calibration_error",
+        ]
+        rows: list[dict[str, object]] = []
+        for i, treatment_name in enumerate(self.treatment_names):
+            predictions = tau_arr[:, i]
+            bins = assign_bins(pd.Series(predictions), self.n_bins)
+            for bin_num in range(1, self.n_bins + 1):
+                mask = (bins == bin_num).to_numpy()
+                if not mask.any():
+                    continue
+                bin_t = t_arr[mask]
+                bin_y = y_arr[mask]
+                control_y = bin_y[bin_t == self.control_name]
+                treatment_y = bin_y[bin_t == treatment_name]
+                mean_pred = float(predictions[mask].mean())
+                if len(control_y) > 0 and len(treatment_y) > 0:
+                    mean_actual = float(treatment_y.mean() - control_y.mean())
+                    calibration_error = mean_actual - mean_pred
+                else:
+                    mean_actual = np.nan
+                    calibration_error = np.nan
+                rows.append(
+                    {
+                        "bin": bin_num,
+                        "treatment": treatment_name,
+                        "count": int(mask.sum()),
+                        "n_control": len(control_y),
+                        "n_treatment": len(treatment_y),
+                        "mean_pred_uplift": mean_pred,
+                        "mean_actual_uplift": mean_actual,
+                        "calibration_error": calibration_error,
+                    }
+                )
+
+        return pd.DataFrame(rows, columns=columns)
+
+    def plot_calibration(
+        self,
+        t: Series,
+        y: Series,
+        tau: NDArray,
+        title: str = "Uplift Calibration",
+        figsize: tuple[int, int] = (10, 6),
+        show: bool = True,
+        save: bool = False,
+        path: str = "uplift_calibration.png",
+    ) -> plt.Axes:
+        """Plot mean predicted uplift against observed uplift by bin and treatment.
+
+        Each point is one bin for one treatment from :meth:`compute_calibration`.
+        Points near the dashed diagonal line indicate predictions that match the
+        observed uplift.
+
+        Parameters
+        ----------
+        t : Series
+            Treatment assignment series (values should match ``control_name`` and
+            ``treatment_names``).
+        y : Series
+            Outcome series (e.g., revenue, conversion).
+        tau : NDArray, shape (n_samples, n_treatments)
+            Predicted uplift (CATE) for each treatment vs control.
+        title : str, default="Uplift Calibration"
+            Title of the plot.
+        figsize : tuple[int, int], default=(10, 6)
+            Figure size (width, height) in inches.
+        show : bool, default=True
+            Whether to display the plot using ``plt.show()``.
+        save : bool, default=False
+            Whether to save the plot to a file.
+        path : str, default="uplift_calibration.png"
+            File path for saving the plot (only used if ``save=True``).
+
+        Returns
+        -------
+        plt.Axes
+            The axes of the plot.
+
+        See Also
+        --------
+        compute_calibration : The table plotted by this method.
+        """
+        calibration = self.compute_calibration(t, y, tau)
+        _fig, ax = plt.subplots(figsize=figsize)
+
+        colors = (
+            plt.rcParams["axes.prop_cycle"]
+            .by_key()
+            .get("color", ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"])
+        )
+        for idx, treatment_name in enumerate(self.treatment_names):
+            rows = calibration[calibration["treatment"] == treatment_name]
+            ax.scatter(
+                rows["mean_pred_uplift"],
+                rows["mean_actual_uplift"],
+                s=80,
+                alpha=0.75,
+                color=colors[idx % len(colors)],
+                edgecolors="black",
+                linewidth=0.8,
+                label=treatment_name,
+                zorder=3,
+            )
+
+        values = calibration[["mean_pred_uplift", "mean_actual_uplift"]].to_numpy(dtype=float)
+        finite = values[np.isfinite(values)]
+        if finite.size > 0:
+            low = float(finite.min())
+            high = float(finite.max())
+            pad = 0.05 * (high - low) if high > low else 0.5
+        else:
+            low, high, pad = 0.0, 1.0, 0.0
+        ax.plot(
+            [low - pad, high + pad],
+            [low - pad, high + pad],
+            "--",
+            color="black",
+            linewidth=1,
+            alpha=0.7,
+            label="Perfect Calibration",
+            zorder=1,
+        )
+
+        ax.set_xlabel("Mean Predicted Uplift")
+        ax.set_ylabel("Mean Actual Uplift")
+        ax.set_title(title)
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+
+        if save:
+            ax.figure.savefig(path, bbox_inches="tight")
+        if show:
+            plt.show()
+
+        return ax
+
     def validate_uplift_predictions(  # noqa: PLR0915
         self,
         tau: NDArray,

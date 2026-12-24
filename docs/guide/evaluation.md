@@ -108,6 +108,17 @@ recommended each one. The plot shows the same with confidence intervals:
 ax = evaluator.plot_binned_actual_uplift(test.t, test.y, tau, show_ci=True)
 ```
 
+### Calibration
+
+A calibration check bins individuals by their predicted uplift for each treatment and compares
+the mean prediction with the observed uplift (treated minus control) in that bin. Points close
+to the diagonal mean the predictions match what happened.
+
+```python
+calibration = evaluator.compute_calibration(test.t, test.y, tau)
+ax = evaluator.plot_calibration(test.t, test.y, tau, show=False)
+```
+
 ### Cumulative gain
 
 The estimated total gain from treating the top bins first. It should rise steeply, then flatten
