@@ -11,7 +11,7 @@ from sklearn.base import BaseEstimator, clone
 
 from multilift.exceptions import ModelNotFittedError
 from multilift.typing import NDArray, PandasDF
-from multilift.uplift.meta._tlearner import _to_numpy
+from multilift.uplift.meta._tlearner import _to_numpy, _tree_shap_values
 
 _logger = logging.getLogger(__name__)
 
@@ -89,7 +89,8 @@ class TLearnerClassifier:
 
     def _resolve_control_learner(self) -> BaseEstimator:
         """Return a fresh (unfitted) control learner."""
-        template = self._control_learner or self._learner
+        # Not `or`: ensembles define __len__, which fails before they are fitted.
+        template = self._learner if self._control_learner is None else self._control_learner
         return clone(template)
 
     def _resolve_treatment_learner(self, group: str) -> BaseEstimator:
@@ -104,7 +105,9 @@ class TLearnerClassifier:
                 "Provide it in `treatment_learners` or set a default `learner`."
             )
 
-        template = self._treatment_learners or self._learner
+        template = self._treatment_learners
+        if template is None:
+            template = self._learner
         return clone(template)
 
     # ------------------------------------------------------------------
@@ -206,15 +209,11 @@ class TLearnerClassifier:
 
         (X,) = _to_numpy(X)
 
-        shap_c = shap.TreeExplainer(self.model_c).shap_values(X)
-        if isinstance(shap_c, list):
-            shap_c = shap_c[1]
+        shap_c = _tree_shap_values(self.model_c, X)
 
         shap_dict: dict[str, NDArray] = {}
         for group in self._t_groups:
-            shap_t = shap.TreeExplainer(self.models_t[group]).shap_values(X)
-            if isinstance(shap_t, list):
-                shap_t = shap_t[1]
+            shap_t = _tree_shap_values(self.models_t[group], X)
             shap_dict[group] = shap_t - shap_c
 
         return shap_dict
