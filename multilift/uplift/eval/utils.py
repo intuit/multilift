@@ -136,6 +136,13 @@ def compute_qini(
 
     data : DataFrame
         A DataFrame with pop_frac, uplift, qini columns.
+
+    Notes
+    -----
+    Each individual is ranked by their best positive predicted uplift. Moving down the
+    ranking, the curve counts the outcome of individuals whose observed arm matches the arm
+    the policy picks for them, minus the outcome of individuals in the control arm, with
+    inverse-propensity weights.
     """
     num_treatments = tau.shape[1]
     if len(treatment_names) != num_treatments:
@@ -160,22 +167,15 @@ def compute_qini(
     # Sort by predicted uplift (descending)
     df = df.sort_values("best_uplift", ascending=False).reset_index(drop=True)
 
-    # Compute cumulative uplift curve
+    # Count outcomes only when the customer received the arm the policy picks for them.
+    # Matched controls cancel against the control baseline; unmatched controls are subtracted.
+    matched_cum = (df["y_w"] * (df["arm"] == df["policy_arm"])).cumsum()
     ctrl_cum = (df["y_w"] * (df["arm"] == control_name)).cumsum()
-
-    # Sum cumulative outcomes across all treatments
-    treated_cum = pd.Series(np.zeros(len(df)), index=df.index)
-    for treatment_name in treatment_names:
-        treated_cum += (df["y_w"] * (df["arm"] == treatment_name)).cumsum()
-
-    uplift_curve = treated_cum - ctrl_cum
+    uplift_curve = matched_cum - ctrl_cum
 
     pop_frac = compute_pop_frac(df)
 
-    total_uplift = (
-        df.loc[df["arm"] != control_name, "y_w"].sum()
-        - df.loc[df["arm"] == control_name, "y_w"].sum()
-    )
+    total_uplift = uplift_curve.iloc[-1]
     random_targeting = pop_frac * total_uplift
 
     qini = uplift_curve - random_targeting

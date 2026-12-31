@@ -97,6 +97,71 @@ class TestComputeQini:
         assert len(qini_df) == len(t)
         assert all(col in qini_df.columns for col in ["pop_frac", "uplift", "qini"])
 
+    @pytest.mark.parametrize(
+        "treatments",
+        [
+            ("discount",),
+            ("discount", "free_shipping"),
+            ("discount", "free_shipping", "loyalty_points"),
+        ],
+    )
+    def test_no_effect_multi_arm_curve_is_zero(self, treatments):
+        """Ordinary sales are not counted as uplift when offers do nothing."""
+        data = make_uplift_data(5_000, effect_scale=0.0, treatments=treatments, random_state=1)
+        tau = data.tau.to_numpy()
+
+        qini_auc, qini_df = compute_qini(
+            tau, data.t, data.y, data.control_name, *data.treatment_names
+        )
+
+        np.testing.assert_allclose(qini_df["uplift"], 0.0, atol=1e-9)
+        np.testing.assert_allclose(qini_df["qini"], 0.0, atol=1e-9)
+        assert qini_auc == pytest.approx(0.0, abs=1e-9)
+
+    def test_multi_arm_curve_counts_only_matching_arm(self):
+        """Count treated outcomes only for the arm the policy picks, subtracting control once."""
+        t = pd.Series(["control", "control", "A", "A", "B", "B", "C", "C"])
+        y = pd.Series([1.0, 3.0, 10.0, 20.0, 100.0, 200.0, 1000.0, 2000.0])
+        tau = np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [2.0, 1.0, 0.5],
+                [2.5, 1.0, 0.5],
+                [0.2, 0.1, 1.5],
+                [1.2, 3.0, 0.1],
+                [1.1, 0.2, 0.1],
+                [-1.0, -2.0, -0.5],
+                [0.4, 0.3, 5.0],
+            ]
+        )
+
+        qini_auc, qini_df = compute_qini(tau, t, y, "control", "A", "B", "C")
+
+        expected_uplift = np.array([2000.0, 2100.0, 2110.0, 2107.0, 2107.0, 2107.0, 2107.0, 2107.0])
+        pop_frac = np.arange(1, len(t) + 1) / len(t)
+        expected_qini = expected_uplift - pop_frac * 2107.0
+        expected_auc = float(
+            np.sum((expected_qini[1:] + expected_qini[:-1]) / 2 * np.diff(pop_frac))
+        )
+        np.testing.assert_allclose(qini_df["uplift"], expected_uplift)
+        np.testing.assert_allclose(qini_df["random_targeting"], pop_frac * 2107.0)
+        np.testing.assert_allclose(qini_df["qini"], expected_qini)
+        assert qini_auc == pytest.approx(expected_auc)
+
+    def test_qini_prefers_model_that_picks_the_right_arm(self):
+        """A model that assigns the wrong arms must score below the true uplift model."""
+        data = make_uplift_data(10_000, outcome="continuous", random_state=1)
+        tau = data.tau.to_numpy()
+        args = (data.t, data.y, data.control_name, *data.treatment_names)
+
+        auc_true, _ = compute_qini(tau, *args)
+        auc_rotated, _ = compute_qini(np.roll(tau, 1, axis=1), *args)
+        auc_negated, _ = compute_qini(-tau, *args)
+
+        assert auc_true > 0
+        assert auc_rotated < auc_true
+        assert auc_negated < 0
+
 
 class TestPlotUpliftBins:
     """Test plot_uplift_bins function."""

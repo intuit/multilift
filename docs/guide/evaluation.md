@@ -32,9 +32,10 @@ tau = pipeline.predict(test.X).to_numpy()
 ## Qini curve
 
 The Qini curve sorts individuals by their best predicted uplift and, moving down the list,
-tracks the treated arms' total outcome minus the control arm's, with each arm weighted by the
-inverse of its share. Random targeting gives a straight line; a model that ranks well rises
-above it. The Qini AUC is the area between the two.
+tracks the outcome of individuals whose arm matches the one the model picks for them, minus
+the control arm's, with each arm weighted by the inverse of its share. Random targeting gives
+a straight line; a model that ranks well rises above it. The Qini AUC is the area between the
+two.
 
 ```python
 qini_auc, qini = pipeline.evaluate(test.X, test.t, test.y)
